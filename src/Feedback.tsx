@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
 import type { V2Action } from "./v2types";
 import "./feedback.css";
 const labels = ["Open", "In the Works", "Not Happening", "Done/Fixed"];
@@ -326,9 +327,8 @@ export function Feedback({ admin }: { admin: boolean }) {
     <section className="feedback-page">
       <div className="section-heading">
         <div>
-          <p className="eyebrow">HELP SHAPE EMBER</p>
           <h1>Feedback</h1>
-          <p>Browse ideas, report bugs, and follow progress.</p>
+          <p className="muted">Report bugs, suggest features and follow what the team is working on.</p>
         </div>
         <div className="actions">
           <button
@@ -337,7 +337,7 @@ export function Feedback({ admin }: { admin: boolean }) {
               void loadThread();
             }}
           >
-            ↻ Refresh
+            Refresh
           </button>
           <button
             className="primary"
@@ -460,7 +460,7 @@ export function Feedback({ admin }: { admin: boolean }) {
                   setSelected(undefined);
                 }}
               >
-                ✕
+                <Icon name="x" size={18} />
               </button>
             </header>
             {creating ? (

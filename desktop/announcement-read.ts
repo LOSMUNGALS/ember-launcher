@@ -1,4 +1,5 @@
-import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {renameWithRetry} from './atomic-rename';
 import path from 'node:path';
 export class AnnouncementRead {
  private seen:Record<string,number>={};
@@ -10,7 +11,7 @@ export class AnnouncementRead {
   if(!Number.isSafeInteger(through)||through<0)return Promise.reject(Error('Invalid announcement ID.'));
   const job=this.queue.catch(()=>{}).then(async()=>{
    const next={...this.seen,[key]:Math.max(through,this.seen[key]||0)};
-   await mkdir(path.dirname(this.file),{recursive:true});await writeFile(this.file+'.tmp',JSON.stringify(next),{mode:0o600});await rename(this.file+'.tmp',this.file);this.seen=next;
+   await mkdir(path.dirname(this.file),{recursive:true});await writeFile(this.file+'.tmp',JSON.stringify(next),{mode:0o600});await renameWithRetry(this.file+'.tmp',this.file);this.seen=next;
   });this.queue=job;return job;
  }
 }

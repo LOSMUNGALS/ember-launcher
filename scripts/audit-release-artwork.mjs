@@ -3,7 +3,6 @@ import {readFile,mkdir,mkdtemp,writeFile,copyFile,readdir} from 'node:fs/promise
 import path from 'node:path';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);require('tsx/cjs');
-const {communityCatalog}=require('../desktop/community-catalog.ts');
 const {steamCoverSources}=require('../src/steam-covers.ts');
 const {chartSnapshot}=require('../desktop/chart-snapshots.ts');
 const {refreshSource}=require('../desktop/sources.ts');
@@ -12,8 +11,7 @@ const state=JSON.parse(await readFile(path.join(directory,'ember2.json'),'utf8')
 const library=JSON.parse(await readFile(path.join(directory,'library.json'),'utf8'));
 const entries=new Map(Object.entries(state.catalog));
 for(const m of [...chartSnapshot('coming'),...chartSnapshot('top')])if(!entries.has(m.appId))entries.set(m.appId,m);
-const inventory=communityCatalog(state.sources);
-const unvisited=inventory.filter(m=>!entries.has(m.appId));
+const unvisited=[];
 const jobs=[...entries].map(([id,m])=>({id,title:m.title,sources:[m.portrait,...steamCoverSources(m.steamAppId||m.appId),m.cover].filter(Boolean)}));
 for(const g of library.games)jobs.push({id:g.id,title:g.name,sources:[...steamCoverSources(g.steamId,g.artwork),state.catalog[g.catalogId||g.steamId]?.cover].filter(Boolean)});
 await mkdir('artifacts',{recursive:true});await mkdir('.test-data',{recursive:true});

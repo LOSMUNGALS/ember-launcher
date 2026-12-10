@@ -3,19 +3,12 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {communityCatalog} from '../desktop/community-catalog';
 import {communityKey} from '../src/community-title';
 import {detectedExecutables,runnableName} from '../desktop/detect-install';
 import {steamPortrait} from '../desktop/store-assets';
 import {parseCatalog} from '../desktop/catalog';
-import type {PackageSource} from '../src/v2types';
-test('community releases deduplicate without merging sequels and retain official console links',()=>{
- const source={enabled:true,packages:['Enshrouded v1.0 (Build 123)','Enshrouded: Deluxe Edition – v1.0','Bloodborne [Repack]','God of War III Remastered [Repack]','Portal','Portal 2'].map(title=>({title}))} as PackageSource;
- const games=communityCatalog([source]);assert.equal(games.length,5);
- assert.match(games.find(g=>g.title==='Bloodborne')!.purchaseUrl!,/playstation.com/);
- assert.equal(games.find(g=>g.title==='God of War III Remastered')!.platforms.length,0);
+test('title keys keep numbered sequels apart',()=>{
  assert.notEqual(communityKey('Portal'),communityKey('Portal 2'));
- assert.equal(communityCatalog([{...source,enabled:false}]).length,0);
 });
 test('hashed Steam portraits use exact app identity and reject path injection',()=>{
  const raw=(file:string)=>({response:{store_items:[{appid:10,success:1,assets:{asset_url_format:'steam/apps/10/${FILENAME}?t=123',library_capsule:file}}]}});

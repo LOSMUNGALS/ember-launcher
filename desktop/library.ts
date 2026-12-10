@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile, rename, copyFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
+import { renameWithRetry } from "./atomic-rename";
 import path from "node:path";
 import type { Library, Game, Settings } from "../src/types";
 import { validateSteamDashboard } from "./steam-dashboard";
@@ -119,7 +120,7 @@ export class LibraryStore {
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
-      await rename(this.file + ".tmp", this.file);
+      await renameWithRetry(this.file + ".tmp", this.file);
       this.data = draft;
     });
     this.queue = job.catch(() => {});

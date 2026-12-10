@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile, rename, copyFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
+import { renameWithRetry } from "./atomic-rename";
 import path from "node:path";
 import type { V2State } from "../src/v2types";
+import { purgeLegacyState } from "./legacy-cleanup";
 export const initialState = (): V2State => ({
   preferences: {
     region: "US",
@@ -24,6 +26,8 @@ export const initialState = (): V2State => ({
 });
 export class StateStore {
   data = initialState();
+  /** True when load() removed data left by older versions; the caller saves it. */
+  migrated = false;
   private queue = Promise.resolve();
   constructor(readonly file: string) {}
   async load() {
@@ -48,11 +52,12 @@ export class StateStore {
           !j.package ||
           !/^[\w .-]+\.(zip|exe|msi|pkg|dmg)$/i.test(j.package.filename) ||
           !Number.isSafeInteger(j.total) ||
-          (j.package.transport ? j.total < 0 : j.total <= 0) ||
+          (j.package.transport ? j.total < 0 : j.total <= 0) /* legacy records load, then get purged */ ||
           !path.isAbsolute(j.destination)
         )
           throw Error("Invalid download record");
       this.data = { ...initialState(), ...value };
+      this.migrated = purgeLegacyState(this.data);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT")
         throw Error("State could not be loaded; file preserved: " + this.file);
@@ -71,7 +76,7 @@ export class StateStore {
         await copyFile(this.file, this.file + ".bak").catch((e) => {
           if (e.code !== "ENOENT") throw e;
         });
-        await rename(this.file + ".tmp", this.file);
+        await renameWithRetry(this.file + ".tmp", this.file);
       });
     this.queue = job;
     return job;

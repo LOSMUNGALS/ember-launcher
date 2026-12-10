@@ -4,8 +4,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 await mkdir('.test-data',{recursive:true});
 const root=await mkdtemp(path.resolve('.test-data/artwork-theme-'));
-const rows=[['900001','Red cover'],['900002','Blue cover'],['900003','Missing cover'],['900004','Cached cover'],['900005','Bundled cover']];
-const catalog=Object.fromEntries(rows.map(([id,title])=>[id,{appId:id,title,portrait:id==='900005'?'./bloodborne.png':id==='900004'?'ember-art://library/steam-900004-cover.png':`https://shared.akamai.steamstatic.com/${id}.svg`,cover:'',banner:'',screenshots:[],description:'Fixture',developers:[],publishers:[],genres:[],tags:[],platforms:['windows'],comingSoon:false,releaseDate:'',content:'allowed',updated:new Date().toISOString()}]));
+const rows=[['900001','Red cover'],['900002','Blue cover'],['900003','Missing cover'],['900004','Cached cover']];
+const catalog=Object.fromEntries(rows.map(([id,title])=>[id,{appId:id,title,portrait:id==='900004'?'ember-art://library/steam-900004-cover.png':`https://shared.akamai.steamstatic.com/${id}.svg`,cover:'',banner:'',screenshots:[],description:'Fixture',developers:[],publishers:[],genres:[],tags:[],platforms:['windows'],comingSoon:false,releaseDate:'',content:'allowed',updated:new Date().toISOString()}]));
 await writeFile(path.join(root,'library.json'),JSON.stringify({version:1,settings:{wine:'',prefix:'',graphics:'default'},games:rows.map(([id,name])=>({id:'steam-'+id,catalogId:id,name,store:'local',saved:true,installed:false,executable:'',args:[],platform:'native',seconds:0,description:'',added:new Date().toISOString()}))}));
 await writeFile(path.join(root,'ember2.json'),JSON.stringify({preferences:{region:'US',concurrency:2,minimumPositive:70,minimumReviews:10,catalogUrl:''},sources:[],downloads:[],catalog,ownership:{ids:[]},visits:0}));
 const env={...process.env,EMBER_DATA_DIR:root};delete env.ELECTRON_RUN_AS_NODE;
@@ -22,7 +22,7 @@ try{
  });
  await app.evaluate(({ipcMain},catalog)=>{const original=ipcMain._invokeHandlers.get('ember2');ipcMain.removeHandler('ember2');ipcMain.handle('ember2',(event,type,p)=>type==='detail'&&catalog[p.id]?catalog[p.id]:original(event,type,p));},catalog);
  await page.reload();await page.locator('.v2-app').waitFor();
- for(const [title,color] of [['Red cover','#640000'],['Blue cover','#000064'],['Missing cover','#273b40'],['Cached cover','#006400'],['Bundled cover','sampled'],['Red cover','#640000']]){
+ for(const [title,color] of [['Red cover','#640000'],['Blue cover','#000064'],['Missing cover','#273b40'],['Cached cover','#006400'],['Red cover','#640000']]){
   await page.locator('nav').getByTitle('Library',{exact:true}).click();await page.locator('.card-open').filter({hasText:title}).click();
   await page.getByRole('heading',{name:title,exact:true}).waitFor();
   console.log('Checking',title);await page.waitForFunction(color=>color==='sampled'?document.querySelector('.v2-app').style.getPropertyValue('--theme')!=='#273b40':document.querySelector('.v2-app').style.getPropertyValue('--theme')===color,color);

@@ -24,6 +24,7 @@ try{
  await page.locator('nav').getByTitle('All Games',{exact:true}).click();
  await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length===24);
  assert.equal(await app.evaluate(()=>globalThis.filterCatalogCalls),1);
+ await page.getByRole('button',{name:'Filters'}).click();
  await page.getByLabel('Genre',{exact:true}).selectOption('Strategy');
  await page.getByText('Strategy fixture 900100',{exact:true}).waitFor({timeout:1500});
  await page.getByRole('button',{name:'Load more games',exact:true}).waitFor();
@@ -31,7 +32,9 @@ try{
  await page.waitForTimeout(500);assert.equal(await app.evaluate(()=>globalThis.filterCatalogCalls),1);
  for(const [label,value] of [['Platform','windows'],['Minimum reviews','1000'],['Release year','2025']]){
   await page.getByLabel(label,{exact:true}).selectOption(value);
-  assert.equal(await page.locator('.v2-card').count(),1);
+  // Count only this script's fixtures: Ember also detects any real Steam install on the test machine.
+  const titles=(await page.locator('.v2-card strong').allInnerTexts()).filter(t=>t.includes(' fixture '));
+  assert.equal(titles.length,1,'Fixture cards: '+titles.join(', '));
  }
  await page.screenshot({path:'artifacts/fast-game-filters.png'});
  await page.getByRole('button',{name:'Load more games',exact:true}).click();

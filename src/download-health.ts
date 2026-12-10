@@ -1,5 +1,4 @@
 import type { DownloadJob, PackageSource } from "./v2types";
-import { communityKey } from "./community-title";
 export function downloadStage(job: DownloadJob) {
   if (job.installedGameId)
     return {
@@ -23,12 +22,6 @@ export function downloadStage(job: DownloadJob) {
       detail:
         job.installationError ||
         "Download finished. Install the package or locate the installed game to enable Play.",
-    };
-  if (job.status === "external")
-    return {
-      label: "Waiting for download host",
-      step: 0,
-      detail: "Open the host page and complete its download steps.",
     };
   if (job.status === "queued" && job.retryAt)
     return {
@@ -62,15 +55,10 @@ export function downloadAdvice(job: DownloadJob) {
     return "Free disk space, then retry. Existing partial files are retained.";
   if (/SHA-256|integrity|hash mismatch/i.test(error))
     return "Integrity verification failed. Retry the download; do not install this package.";
-  if (/403|401|expired|host transfer/i.test(error))
-    return "The host may require a new session or link. Reopen the host page or choose another release.";
+  if (/403|401|expired/i.test(error))
+    return "The feed's server refused the request. Sync your feeds to pick up a fresh link, then retry.";
   if (/404|410/i.test(error))
-    return "This release link is unavailable. Sync sources or choose another release.";
-  if (
-    job.package.transport === "torrent" &&
-    (/peers|metadata|progress|seed/i.test(error) || job.status === "connecting")
-  )
-    return "Availability depends on peers. Retry later or choose another release; partial files remain in the download folder.";
+    return "This package link is no longer available. Sync your feeds and try again.";
   if (
     /progress|timeout|timed out|connection|network|socket|incomplete/i.test(
       error,
@@ -82,7 +70,7 @@ export function downloadAdvice(job: DownloadJob) {
 export function sourceDiagnostics(source: PackageSource) {
   return {
     groups: new Set(
-      source.packages.map((p) => communityKey(p.title)).filter(Boolean),
+      source.packages.map((p) => p.gameId).filter(Boolean),
     ).size,
     status: !source.enabled
       ? "Disabled"

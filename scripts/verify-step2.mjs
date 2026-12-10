@@ -309,9 +309,10 @@ try {
     "Step 2 UI passed: encrypted remembered login and logout across restart; fuzzy/recent search, collections, favorites, hidden games, cover import, review display, managed move, versioned save backup, cloud transfer/conflict and restore, diagnostic report and accessibility preferences.",
   );
 } catch (error) {
-  if (page) {
-    console.error((await page.locator("body").innerText()).slice(-5000));
-    await page.screenshot({ path: "artifacts/step2-failure.png" });
+  console.error(error);
+  if (page && !page.isClosed()) {
+    console.error((await page.locator("body").innerText().catch(() => "")).slice(-5000));
+    await page.screenshot({ path: "artifacts/step2-failure.png" }).catch(() => {});
   }
   throw error;
 } finally {

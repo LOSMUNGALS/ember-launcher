@@ -115,7 +115,7 @@ await writeFile(
       minimumReviews: 10,
       catalogUrl: "",
     },
-    sources: [{id:'host-fixture',name:'Test source',error:'HTTP 403 fixture refresh unavailable',url:'https://example.com/source.json',enabled:true,description:'Controlled host transfer',packages:[{id:'host-file',gameId:'host-file',steamAppId:'40',title:'Fixture 40',sourceName:'Test source',version:'1',type:'archive',platforms:['windows','mac'],bytes:0,url:'https://example.com/host',sha256:'',filename:'fixture.zip',install:{method:'zip'},authorization:{license:'Test',distribution:'Test',url:'https://example.com'},transport:'host'},{id:'torrent-fixture',gameId:'torrent-fixture',steamAppId:'40',title:'Fixture 40 v1.2',sourceName:'Test source',version:'1',type:'archive',platforms:['windows','mac'],bytes:0,url:'magnet:?xt=urn:btih:438bc629afed407a87651d920c3f4a89823c5012',sha256:'',filename:'torrent.zip',install:{method:'zip'},authorization:{license:'Test',distribution:'Test',url:'https://example.com'},transport:'torrent'}]}],
+    sources: [{id:'feed-fixture',name:'Test feed',error:'HTTP 403 fixture refresh unavailable',url:'https://example.com/source.json',enabled:true,description:'Verified package feed',packages:[{id:'direct-file',gameId:'direct-file',steamAppId:'40',title:'Fixture 40',sourceName:'Test feed',version:'1',type:'drm-free',platforms:['windows','mac'],bytes:32768,url:'https://example.invalid/fixture.zip',sha256:'0000000000000000000000000000000000000000000000000000000000000000',filename:'fixture.zip',install:{method:'zip',executable:'Fixture.exe'},authorization:{license:'Test',distribution:'Test',url:'https://example.com'}}]}],
     downloads: [],
     catalog,
     rankings: {
@@ -182,38 +182,27 @@ try {
   );
   assert.equal(
     await ownedCard
-      .getByRole("button", { name: "▶ Play", exact: true })
+      .getByRole("button", { name: "Play", exact: true })
       .count(),
     0,
   );
   await ownedCard.locator('.card-open').click();
-  await instance.evaluate(({dialog,app}, root) => {
+  await instance.evaluate(({dialog}, root) => {
     dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]});
-    app.on('session-created', ses => {
-      void ses.protocol.handle('https', req => req.url.endsWith('/payload')
-        ? new Response(new Uint8Array(32768).fill(42),{headers:{'content-type':'application/octet-stream','content-disposition':'attachment; filename="fixture.bin"','content-length':'32768'}})
-        : new Response('<h1>Test host</h1><a href="https://example.com/payload" download="fixture.bin">Download fixture</a>',{headers:{'content-type':'text/html'}}));
-    });
   }, root);
-  const actions=page.locator('.hero .actions');
   await page.getByRole('button',{name:'Download',exact:true}).click();
   await page.getByRole('dialog',{name:'Choose Download Source'}).waitFor();
   assert.equal(await page.getByRole('dialog').getByText('HTTP 403',{exact:false}).count(),0);
-  assert.equal(await page.locator('.download-option').count(),2);
+  assert.equal(await page.locator('.download-option').count(),1);
   await page.waitForTimeout(350);
   await page.screenshot({path:'artifacts/download-source-picker.png'});
-  const hostPromise=instance.waitForEvent('window');
   await page.locator('.download-option').first().click();
-  const host=await hostPromise;
-  await host.getByRole('heading',{name:'Test host'}).waitFor();
-  await host.close();
-  const torrentId=await page.evaluate(()=>window.ember2.call('download',{sourceId:'host-fixture',packageId:'torrent-fixture',appId:'40'}));
-  await page.waitForTimeout(1500);
-  const torrentJob=await page.evaluate(async(id)=>(await window.ember2.call('snapshot')).state.downloads.find(j=>j.id===id),torrentId);
-  assert.equal(torrentJob.status,'connecting');
-  await page.evaluate(id=>window.ember2.call('downloadControl',{id,action:'cancel'}),torrentId);
+  await page.getByRole('dialog',{name:'Choose Download Source'}).waitFor({state:'detached'});
+  const directId=await page.evaluate(async()=>(await window.ember2.call('snapshot')).state.downloads.find(j=>j.package.id==='direct-file')?.id);
+  assert.ok(directId,'Choosing a verified package queues a download');
   await page.getByRole('button',{name:'View game download'}).click();
   await page.getByRole('heading',{name:'Downloads',exact:true}).waitFor();
+  await page.evaluate(id=>window.ember2.call('downloadControl',{id,action:'cancel'}),directId);
   await nav('Steam Library').click();
   await page.locator('.game-collection .v2-card').filter({hasText:'Owned uninstalled fixture'}).locator('.card-open').click();
   await page.getByRole('button', {name:'Open screenshot 1', exact:true}).click();
@@ -244,7 +233,7 @@ try {
     .locator(".card-open")
     .filter({ hasText: "Launch verification" })
     .click();
-  await page.getByRole("button", { name: "▶ Play", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.getByRole("button", { name: "Running", exact: true }).waitFor();
   const duplicate = await page.evaluate(async () => {
     try {
@@ -256,7 +245,7 @@ try {
   });
   assert.match(duplicate, /already running/);
   await page
-    .getByRole("button", { name: "▶ Play", exact: true })
+    .getByRole("button", { name: "Play", exact: true })
     .waitFor({ timeout: 15000 });
   await page.getByRole("button", { name: "Edit details" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Verified native launch");

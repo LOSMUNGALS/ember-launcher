@@ -1,4 +1,3 @@
-import { runTorrent } from "./torrents";
 import { mkdir, stat, statfs, open, rename, rm } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -18,7 +17,6 @@ export function recoverDownload(job:DownloadJob){
  }
  if(job.installedGameId)job.installationState='ready';
  if(job.status==='completed'){if(job.error?.startsWith('Installation failed:')){job.installationState='needs-attention';job.installationError=job.error;job.error=undefined}job.installationState??='downloaded';return}
- if(job.package.transport==='host'){if(!['failed','canceled'].includes(job.status)){job.resumeOnStartup=job.status==='downloading'||job.status==='paused';job.status='external'}return}
  if(['queued','connecting','downloading','verifying'].includes(job.status)){job.resumeOnStartup=true;job.status='paused'}
 }
 export function retryableDownloadError(error:string){return !/SHA-256|disk space|ENOSPC|exceeds|resume response|HTTP (401|403|404|410)|No peers|No download progress for two minutes/i.test(error)&&/HTTP (408|429|5\d\d)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENET|EAI_AGAIN|connection|network|socket|timed out|incomplete transfer|No download progress/i.test(error)}
@@ -48,7 +46,6 @@ export class DownloadManager {
     await mkdir(this.root, { recursive: true });
     for (const j of this.store.data.downloads) {
       recoverDownload(j);
-      if(j.package.transport)continue;
       // A crash can occur after the final rename but before completion is saved.
       // Return that file to verification rather than downloading it again.
       if(j.status==='paused'&&j.resumeOnStartup){
@@ -63,7 +60,7 @@ export class DownloadManager {
   }
   async resumeRecovered(){
     if(this.store.data.preferences.resumeDownloads===false)return;
-    for(const job of this.store.data.downloads)if(job.resumeOnStartup&&job.status==='paused'&&job.package.transport!=='host'){job.status='queued';job.resumeOnStartup=false;job.attempts=0;job.error=undefined;}
+    for(const job of this.store.data.downloads)if(job.resumeOnStartup&&job.status==='paused'){job.status='queued';job.resumeOnStartup=false;job.attempts=0;job.error=undefined;}
     await this.store.save();this.changed();this.pump();
   }
   async enqueue(pkg: GamePackage, sourceId: string, destination: string) {
@@ -81,7 +78,7 @@ export class DownloadManager {
       id: randomUUID(),
       package: structuredClone(pkg),
       sourceId,
-      status: pkg.transport === "host" ? "external" : "queued",
+      status: "queued",
       downloaded: 0,
       total: pkg.bytes,
       speed: 0,
@@ -135,10 +132,6 @@ export class DownloadManager {
     job.attempts++;
     this.changed();
     try {
-      if (job.package.transport === "torrent") {
-        await runTorrent(job, signal, this.changed, () => this.store.save(),undefined,{natTraversal:this.store.data.preferences.torrentNatTraversal});
-        return;
-      }
       let offset = await stat(this.file(job, true))
         .then((s) => s.size)
         .catch(() => 0);
@@ -265,7 +258,7 @@ export class DownloadManager {
         job.error = String(e);
         job.status = "failed";
         if (
-          job.package.transport!=='host' && job.attempts < 3 &&
+          job.attempts < 3 &&
           retryableDownloadError(job.error)
         ) {
           job.status = "queued";
@@ -304,7 +297,7 @@ export class DownloadManager {
       job.status = action === "pause" ? "paused" : "canceled";
       this.active.get(id)?.abort.abort();
       await this.active.get(id)?.promise;
-      if (action === "cancel" && !job.package.transport) {
+      if (action === "cancel") {
         await rm(this.file(job, true), { force: true });
         job.downloaded = 0;
       }
@@ -319,7 +312,7 @@ export class DownloadManager {
       job.priority =
         Math.max(0, ...this.store.data.downloads.map((j) => j.priority)) + 1;
     } else if (action === "remove") {
-      if (!["completed", "canceled", "failed", "external"].includes(job.status))
+      if (!["completed", "canceled", "failed"].includes(job.status))
         throw Error("Pause or cancel the download first.");
       await rm(this.file(job, true), { force: true });
       await rm(this.file(job), { force: true });
@@ -342,7 +335,7 @@ export class DownloadManager {
   async pauseForUpdate() {
     this.suspended=true;
     try{
-      for(const job of this.store.data.downloads)if(job.package.transport!=='host'&&['queued','connecting','downloading','verifying'].includes(job.status)){job.status='paused';job.resumeOnStartup=true;}
+      for(const job of this.store.data.downloads)if(['queued','connecting','downloading','verifying'].includes(job.status)){job.status='paused';job.resumeOnStartup=true;}
       const tasks=[...this.active.values()];for(const task of tasks)task.abort.abort();
       await Promise.all(tasks.map(task=>task.promise));
       await this.store.save();this.changed();

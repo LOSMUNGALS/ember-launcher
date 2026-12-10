@@ -106,19 +106,8 @@ The Windows release is unsigned. Mac packaging and actual Mac game execution req
 
 See [feed format](docs/PACKAGE-SOURCES.md), [JSON Schema](docs/package-source.schema.json), [architecture](docs/ARCHITECTURE.md) and [progress / acceptance matrix](docs/PROGRESS.md).
 
-Six community catalog snapshots are bundled; custom JSON sources can also be imported. Their torrent/file-host downloads are separate from automatic installation: community files require manual installation. Verified direct package feeds support managed ZIP installation and explicit native installer handoff. Supply packages you have permission to distribute. Feed license metadata is a publisher declaration, not an independent legal verification. macOS app archives containing symlinks are deliberately rejected. Use a native signed installer for such apps.
+Ember ships with no download catalogs. Add verified Ember package feeds (exact size, SHA-256 and license metadata) in Settings → Download sources. Feeds support managed ZIP installation and explicit native installer handoff. Torrent and file-host downloads are not supported; when upgrading from 1.1 or earlier, Ember removes the old bundled catalogs and their download records on first launch. Files already downloaded stay on disk and installed games stay in the library. Supply packages you have permission to distribute. Feed license metadata is a publisher declaration, not an independent legal verification. macOS app archives containing symlinks are deliberately rejected. Use a native signed installer for such apps.
 
 This is an alpha, not a claim of universal game compatibility or a complete Steam index. The live public top-seller response returned 98 usable game entries on 2026-10-19, not a guaranteed Top 100, and publishes no reporting window. User tags/wishlist counts and a reliable asset-flip classifier are not available in the current adapter. Rating thresholds are not presented as proof of game quality. Cached recommendations improve as you browse. Huge-library DOM virtualization and advanced bandwidth/update management remain future work; current views use pagination, lazy images and offscreen rendering containment.
 
 Persistent data lives in Electron's userData directory, shown in Settings. `library.json` and `ember2.json` have previous-save `.bak` copies. Encrypted credentials are device-specific: reconnect Steam on another computer instead of copying `steam-key.bin`. Existing 0.4 libraries migrate in place; back up the data folder before trying an alpha.
-
-
-
-
-
-
-Download sources: see [Download source setup](docs/DOWNLOAD-SOURCES.md). The game page now offers Download → Save to library → View on Steam.
-
-
-
-

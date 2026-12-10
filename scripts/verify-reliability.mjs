@@ -114,9 +114,9 @@ try {
   await page.getByTitle("Downloads", { exact: true }).click();
   await page.locator('.download-thumbnail .cover-fallback').first().waitFor();
   const thumbnail=await page.locator('.download-thumbnail').first().boundingBox();
-  assert.ok(thumbnail&&thumbnail.width<=102&&thumbnail.height<=60,'Download thumbnail must remain bounded when artwork fails.');
+  assert.ok(thumbnail&&thumbnail.width<=66&&thumbnail.height<=98,'Download thumbnail must remain bounded when artwork fails.');
   const fallback=await page.locator('.download-thumbnail .cover-fallback').first().boundingBox();
-  assert.ok(fallback&&fallback.width<=102&&fallback.height<=60,'Failed-artwork fallback must stay inside the thumbnail.');
+  assert.ok(fallback&&fallback.width<=66&&fallback.height<=98,'Failed-artwork fallback must stay inside the thumbnail.');
   await page.getByRole('button',{name:'Pause all',exact:true}).click();
   await page.getByRole('button',{name:'Resume all',exact:true}).click();
   await page.getByText("Downloaded · not installed", { exact: true }).waitFor();
@@ -193,7 +193,7 @@ try {
   assert.equal(
     await page
       .getByRole("checkbox", {
-        name: "Resume interrupted direct and torrent downloads after login.",
+        name: "Resume interrupted downloads after login.",
         exact: false,
       })
       .isChecked(),

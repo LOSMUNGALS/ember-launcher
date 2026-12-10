@@ -13,7 +13,6 @@ export function diagnosticReport(state: V2State, version: string) {
         stage: j.installationState,
         bytes: j.downloaded,
         total: j.total,
-        peers: j.peers || 0,
         issue: j.error
           ? "Download reported an error"
           : j.installationError

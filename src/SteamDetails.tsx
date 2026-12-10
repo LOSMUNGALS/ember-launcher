@@ -1,14 +1,15 @@
 import React, { useState, useEffect } from "react";
+import { Icon } from "./icons";
 import type { Game, SteamAchievement } from "./types";
 export function AboutGame({ game }: { game: Game }) {
   const [expanded, setExpanded] = useState(false);
   const text =
     game.steam?.about ||
     game.description ||
-    "Make this space yours. Add a description and launch options in Edit details.";
+    "No description yet. Add one with Edit details.";
   return (
     <section className="about">
-      <span className="eyebrow">ABOUT THIS GAME</span>
+      <h2>About</h2>
       <div>
         <p>
           {expanded || text.length <= 700 ? text : text.slice(0, 700) + "…"}
@@ -20,7 +21,7 @@ export function AboutGame({ game }: { game: Game }) {
         )}
         {game.steam?.about && (
           <small className="muted description-source">
-            Source: official Steam store description ·{" "}
+            From the Steam store page ·{" "}
             {game.steam.aboutUpdated
               ? new Date(game.steam.aboutUpdated).toLocaleDateString()
               : ""}
@@ -57,7 +58,7 @@ export function AchievementIcon({
     />
   ) : (
     <span className="achievement-icon fallback" aria-hidden="true">
-      ♜
+      <Icon name="star" size={22} />
     </span>
   );
 }
@@ -83,13 +84,12 @@ export function SteamDetails({ game: g }: { game: Game }) {
     <section className="panel steam-details">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">STEAM PROGRESS</span>
           <h2>Achievements</h2>
         </div>
         <strong>
           {unlocked !== undefined && total !== undefined
             ? `${unlocked} / ${total} unlocked`
-            : total !== undefined ? `${total} achievements` : "Not available yet"}
+            : total !== undefined ? `${total} achievements` : "No data yet"}
         </strong>
       </div>
       {total !== undefined && unlocked !== undefined && total > 0 && (
@@ -200,7 +200,7 @@ export function DashboardSummary({
     <section className="dashboard-overview">
       <div className="stats">
         <div>
-          <span className="eyebrow">IMPORTED + LOCAL PLAYTIME</span>
+          <span className="stat-label">Playtime</span>
           <strong>{hours}h</strong>
           <small>
             {steam.filter((g) => g.steam?.playtimeMinutes !== undefined).length}
@@ -208,12 +208,12 @@ export function DashboardSummary({
           </small>
         </div>
         <div>
-          <span className="eyebrow">ACHIEVEMENTS UNLOCKED</span>
+          <span className="stat-label">Achievements unlocked</span>
           <strong>{unlocked}</strong>
           <small>From available Steam cache</small>
         </div>
         <div>
-          <span className="eyebrow">STEAM DECK VERIFIED</span>
+          <span className="stat-label">Steam Deck verified</span>
           <strong>
             {steam.filter((g) => g.steam?.deck === "verified").length}
           </strong>

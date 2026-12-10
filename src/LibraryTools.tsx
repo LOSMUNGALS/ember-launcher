@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
 import type { Game } from "./types";
 import "./library-tools.css";
 const size = (n?: number) =>
@@ -50,7 +51,7 @@ export function GameManagement({
       <header>
         <h2>{game.name}</h2>
         <button onClick={onClose} aria-label="Close game management">
-          ✕
+          <Icon name="x" size={18} />
         </button>
       </header>
       <form

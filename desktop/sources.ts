@@ -1,31 +1,6 @@
-import { httpsUrl, jsonHttps, publicAddress } from "./http";
-import {isIP} from 'node:net';
+import { httpsUrl, jsonHttps } from "./http";
 import type { GamePackage, PackageSource } from "../src/v2types";
-import { randomUUID, createHash } from "node:crypto";
-import directory from './source-directory.json';
-import {readFile} from 'node:fs/promises';
-import path from 'node:path';
-export const BUNDLED_CATALOG_VERSION=4;
-export function upgradeBundledSources(current:PackageSource[],supplied:PackageSource[],previousVersion:number){
- const result=[...current];
- for(const source of supplied){
-  const index=result.findIndex(s=>s.id===source.id||sourceKey(s.url)===sourceKey(source.url));
-  if(index>=0&&(source.bundledRevision||3)<=previousVersion)continue;
-  if(index<0){if((source.bundledRevision||3)>previousVersion)result.push(source);continue;}
-  const old=result[index],ids=new Set(source.packages.map(p=>p.id));
-  // Keep source IDs for existing download records and preserve user enable/disable choices.
-  result[index]={...source,id:old.id,enabled:old.enabled,packages:[...source.packages,...old.packages.filter(p=>!ids.has(p.id))]};
- }
- return result;
-}
-export async function bundledSources(root: string): Promise<PackageSource[]> {
-  return Promise.all(directory.sources.map(async row=>({
-    ...configuredSource(row.name,row.source_url),
-    ...parseSourceFeed(JSON.parse((await readFile(path.join(root,row.file),'utf8')).replace(/^\uFEFF/,''))),
-    id:'default-'+createHash('sha256').update(sourceKey(row.source_url)).digest('hex').slice(0,16),
-    updated:new Date().toISOString(), snapshotOrigin:row.snapshot_only?'Bundled catalog (provider feed URL not supplied)':'Bundled catalog',localSnapshot:row.snapshot_only===true,bundledRevision:row.catalog_revision,
-  })));
-}
+import { randomUUID } from "node:crypto";
 export const sourceKey = (value: string) => { const u = httpsUrl(value); u.searchParams.delete('utm_source'); return u.href; };
 export function configuredSource(name: string, url: string): PackageSource {
   httpsUrl(url);
@@ -40,12 +15,6 @@ export function importSourceJson(raw: any, origin?: string): PackageSource[] {
   }
   const feed = parseSourceFeed(raw);
   return [{...configuredSource(feed.name, origin || 'https://local.invalid/'+randomUUID()+'.json'),...feed,localSnapshot:!origin,snapshotOrigin:'Imported JSON file',updated:new Date().toISOString()}];
-}
-export function migrateSources(sources: PackageSource[], version = 0): PackageSource[] {
-  if(version >= 2) return sources;
-  const defaults = defaultSources();
-  const keys = new Set(defaults.map(s=>sourceKey(s.url)));
-  return [...sources.filter(s=>!s.id.startsWith('default-') && !keys.has(sourceKey(s.url))),...defaults];
 }
 export function relativeTarget(value: unknown): string {
   if (
@@ -173,54 +142,12 @@ export async function loadSource(url: string): Promise<PackageSource> {
   };
 }
 
-export function safeMagnet(value: string) {
-  if (value.length > 16000) throw Error("Magnet link too long.");
-  const u = new URL(value);
-  const xt = u.searchParams.get("xt") || "";
-  if (u.protocol !== "magnet:" || !/^urn:btih:([a-f0-9]{40}|[a-z2-7]{32})$/i.test(xt)) throw Error("Invalid torrent magnet.");
-  // Only retain the hash and display name. Discovery uses DHT and an app-controlled tracker; arbitrary web seeds,
-  // local trackers and filesystem URLs supplied by feeds are never followed.
-  const clean = new URL("magnet:?");
-  clean.searchParams.set("xt", xt);
-  const name = u.searchParams.get("dn");
-  if (name) clean.searchParams.set("dn", name.slice(0, 300));
-  const trackers = [...new Set(u.searchParams.getAll('tr'))].filter(value=>{
-    try {const t=new URL(value); return t.protocol==='udp:' && !t.username && !t.password && !!t.port && t.hostname.includes('.') && t.hostname!=='localhost' && (!isIP(t.hostname)||publicAddress(t.hostname));} catch{return false;}
-  }).slice(0,12);
-  return "magnet:?xt=" + xt.toLowerCase() + (name ? "&dn=" + encodeURIComponent(name.slice(0,300)) : "") + trackers.map(t=>'&tr='+encodeURIComponent(t)).join('');
-}
 export function parseSourceFeed(raw: any): {name: string; description: string; packages: GamePackage[]} {
+  // Only verified Ember package feeds are accepted: exact size, SHA-256 and declared distribution rights.
   if (raw?.version === 1) return validateFeed(raw);
-  const rows = Array.isArray(raw) ? raw : raw?.downloads;
-  if (!Array.isArray(rows) || rows.length > 50000) throw Error("Expected an Ember package feed or a JSON download list (name, downloads). Maximum 50,000 entries.");
-  if (!Array.isArray(raw) && (typeof raw?.name !== 'string' || !raw.name.trim() || raw.name.length > 150)) throw Error('Catalog must contain a valid name.');
-  const name = Array.isArray(raw) ? "Imported archive" : raw.name;
-  const packages: GamePackage[] = [], seen = new Set<string>();
-  for (const row of rows) {
-    const title = row?.title || row?.name;
-    if (typeof title !== "string" || !title.trim() || title.length > 500) continue;
-    const uris = Array.isArray(row.uris) ? row.uris : row.magnet ? [row.magnet] : [];
-    for (const uri of uris.slice(0,20)) {
-      if (typeof uri !== "string") continue;
-      try {
-        const torrent = uri.startsWith("magnet:");
-        const url = torrent ? safeMagnet(uri) : httpsUrl(uri).href;
-        const id = createHash("sha256").update(title + "\n" + url).digest("hex").slice(0,32);
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (packages.length >= 100000) throw Error("Feed has too many download links.");
-        packages.push({id, gameId:id, title, sourceName:name, version:"", type:"archive", platforms:["windows"], bytes:0,
-          url, sha256:"", filename:id+".zip", install:{method:"zip"},
-          authorization:{license:"Not supplied by feed", distribution:"Community download listing", url:"https://github.com/"},
-          transport:torrent ? "torrent" : "host", sizeLabel:String(row.fileSize || row.packed || "Size unknown").slice(0,80),
-          uploadDate:typeof (row.uploadDate || row.date) === "string" ? (row.uploadDate || row.date).slice(0,50) : undefined});
-      } catch { /* Ignore malformed individual links, retain valid alternatives. */ }
-    }
-  }
-  if (rows.length && !packages.length) throw Error("This JSON contains no supported HTTPS or magnet download links.");
-  return {name,description:"Community feed. Availability and versions are supplied by its publisher.",packages};
+  throw Error("Expected an Ember package feed (version 1) with exact sizes, SHA-256 hashes and license metadata.");
 }
-export const defaultSources = (): PackageSource[] => directory.sources.map(row=>({...configuredSource(row.name,row.source_url),localSnapshot:row.snapshot_only===true,bundledRevision:row.catalog_revision,id:'default-'+createHash('sha256').update(sourceKey(row.source_url)).digest('hex').slice(0,16)}));
+
 export async function refreshSource(source: PackageSource,loader:typeof loadSource=loadSource) {
   if(source.localSnapshot) return source;
   const lastAttempt=new Date().toISOString();

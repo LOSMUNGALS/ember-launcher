@@ -35,7 +35,6 @@ export interface CatalogGame {
 }
 export interface Preferences {
   uiZoom?:number;notifyDownloads?:boolean;notifyErrors?:boolean;announcementBadge?:boolean;reduceMotion?:boolean;highContrast?:boolean;
-  torrentNatTraversal?:boolean;
   resumeDownloads?: boolean;
   region: string;
   concurrency: number;
@@ -61,9 +60,6 @@ export interface PackageSource {
   packages: GamePackage[];
 }
 export interface GamePackage {
-  transport?: "torrent" | "host";
-  sizeLabel?: string;
-  uploadDate?: string;
   id: string;
   gameId: string;
   steamAppId?: string;
@@ -80,7 +76,6 @@ export interface GamePackage {
   authorization: { license: string; distribution: string; url: string };
 }
 export type DownloadStatus =
-  | "external"
   | "queued"
   | "connecting"
   | "downloading"
@@ -92,17 +87,11 @@ export type DownloadStatus =
   | "failed"
   | "canceled";
 export interface DownloadJob {
-  sendingPeers?:number;
-  chokedPeers?:number;
-  trackerCount?:number;
   installationState?: 'downloaded'|'extracting'|'installing'|'ready'|'needs-attention';
   installationError?: string;
   resumeOnStartup?: boolean;
   retryAt?: string;
   lastProgress?: string;
-  peers?: number;
-  discovery?: string;
-  outputPath?: string;
   id: string;
   package: GamePackage;
   sourceId: string;
@@ -126,7 +115,6 @@ export interface DownloadJob {
 export interface V2State {
   recentSearches?:string[];
   charts?: Partial<Record<'coming'|'top', {games:CatalogGame[];source:string;updated:string;nextRefresh:number;region:string;error?:string}>>;
-  defaultSourcesVersion?: number;
   preferences: Preferences;
   sources: PackageSource[];
   downloads: DownloadJob[];

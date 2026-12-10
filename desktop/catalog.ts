@@ -1,12 +1,10 @@
 import {chartSnapshot,chartSource} from './chart-snapshots';
 import {LiveCharts} from './live-charts';
 import {reviewSummary,reviewUrl} from './reviews';
-import {matchesSearch} from '../src/library-search';
-import {lookupTitle,matchSteamTitle} from './title-match';
+
+import {matchSteamTitle} from './title-match';
 import {steamPortrait} from './store-assets';
 import { jsonHttps, requestHttps } from "./http";
-import {communityCatalog,officialPages} from './community-catalog';
-import {communityKey} from '../src/community-title';
 import { plainText } from "./steam-dashboard";
 import type { CatalogGame, Preferences } from "../src/v2types";
 import type { Game } from "../src/types";
@@ -158,46 +156,6 @@ export class CatalogService {
     }catch{/* Preserve verified IDs and bundled artwork on transient failures. */}
     const result={...entry,...old,steamAppId:steamId,cover};this.store.data.catalog[id]=result;return result;
   }
-  private sourceIndex: CatalogGame[]=[];
-  private sourceRevision='';
-  community() {
-    const revision=JSON.stringify(this.store.data.sources.map(s=>[s.id,s.enabled,s.updated,s.packages.length]));
-    if(revision!==this.sourceRevision){this.sourceIndex=communityCatalog(this.store.data.sources);this.sourceRevision=revision;this.communityChecked.clear();}
-    return this.sourceIndex;
-  }
-  private communityChecked=new Map<string,number>();
-  private communityPending=new Map<string,Promise<CatalogGame>>();
-  async communityDetail(id:string,persist=true):Promise<CatalogGame> {
-    this.community();
-    const old=this.store.data.catalog[id];
-    if(old&&Date.now()-(this.communityChecked.get(id)||0)<300000)return this.ensureReviews(old);
-    let task=this.communityPending.get(id);
-    if(!task){task=this.resolveCommunityDetail(id);this.communityPending.set(id,task);}
-    try{
-      const result=await task;
-      this.communityChecked.set(id,Date.now());
-      if(persist&&result!==old)await this.store.save();
-      return result;
-    }finally{if(this.communityPending.get(id)===task)this.communityPending.delete(id);}
-  }
-  private async resolveCommunityDetail(id:string):Promise<CatalogGame> {
-    const old=this.store.data.catalog[id];
-    const entry=this.community().find(g=>g.appId===id)||old;if(!entry)throw Error('Catalog game not found.');
-    if(old&&old.origin!=='community'&&old.artworkVersion===1&&Date.now()-Date.parse(old.updated)<86400000)return this.ensureReviews(old);
-    const official=officialPages[communityKey(entry.title)];
-    if(official){const result={...entry,title:official.title,purchaseUrl:official.url,cover:official.cover||entry.cover,portrait:official.cover||entry.portrait,banner:official.cover||entry.banner,platforms:official.platforms||[]};this.store.data.catalog[id]=result;return result;}
-    if(entry.purchaseUrl){this.store.data.catalog[id]=entry;return entry;}
-    try{
-      const result=await this.readJson('https://store.steampowered.com/api/storesearch/?term='+encodeURIComponent(lookupTitle(entry.title))+'&l=english&cc='+this.store.data.preferences.region);
-      const match=matchSteamTitle(entry.title,result.items);
-      if(match){
-       const fallback:CatalogGame={...entry,appId:String(match.id),origin:undefined,title:match.name,cover:typeof match.tiny_image==='string'&&/^https:\/\/[\w.-]+\.steamstatic\.com\//.test(match.tiny_image)?match.tiny_image:'',updated:new Date().toISOString()};
-       const meta=await this.detail(String(match.id),false,false).catch(()=>fallback);
-       this.store.data.catalog[id]=meta;this.store.data.catalog[meta.appId]=meta;return meta;
-      }
-    }catch{/* Keep unmatched catalog records visible without inventing Steam ownership. */}
-    this.store.data.catalog[id]=entry;return entry;
-  }
   private reviewPending=new Map<string,Promise<CatalogGame>>();
   private async ensureReviews(game:CatalogGame){
     const id=game.steamAppId||game.appId;if(!/^\d+$/.test(id))return game;
@@ -271,18 +229,6 @@ export class CatalogService {
       for(let i=page*24;i<Math.min(rows.length,(page+1)*24);i+=4)games.push(...await Promise.all(rows.slice(i,Math.min(i+4,(page+1)*24)).map(g=>this.chartDetail(g.appId))));
       const chart=this.charts.current('coming');
       await this.store.save();return {games:games.filter(g=>g.comingSoon),page,hasMore:(page+1)*24<rows.length,source:chart.source+' · '+new Date(chart.updated).toLocaleString()+(chart.error?' · cached list':''),total:rows.length};
-    }
-    if(kind==='all'&&!preferences.catalogUrl){
-      const entries=this.community().filter(g=>matchesSearch(term,g.title));
-      if(page*24<entries.length){
-        const rows=entries.slice(page*24,(page+1)*24);
-        const before=rows.map(g=>this.store.data.catalog[g.appId]);
-        const games:CatalogGame[]=[];
-        for(let n=0;n<rows.length;n+=4){const group=await Promise.all(rows.slice(n,n+4).map(g=>this.communityDetail(g.appId,false)));games.push(...group);}
-        if(rows.some((g,i)=>this.store.data.catalog[g.appId]!==before[i]))await this.store.save();
-        return {games:[...new Map(games.map(g=>[g.appId,g])).values()],page,hasMore:true,source:'Combined download catalogs · matched store metadata where available'};
-      }
-      page-=Math.ceil(entries.length/24);
     }
     // Optional permitted index accepts the same paging request and returns App IDs,
     // never scripts or download URLs. Full metadata is still verified with Valve.

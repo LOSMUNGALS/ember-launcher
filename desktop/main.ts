@@ -2,7 +2,6 @@ import {SaveVersions} from './save-versions';
 import {displayZoom,changeZoom} from './display-zoom';
 import {diagnosticReport} from './diagnostics';
 import {cloudGames,restoreCloud,cloudKey} from './cloud-library';
-import { HostDownloads } from "./host-downloads";
 import {AccountClient} from './accounts';
 import {LauncherUpdates} from './launcher-updates';
 import {updaterDriver} from './updater-module';
@@ -10,9 +9,8 @@ import {AnnouncementRead} from './announcement-read';
 import {downloadedInstallDirectory,uninstallDownloaded} from './download-uninstall';
 import {detectedExecutables,installationRecords,executableStamp} from './detect-install';
 import {communityKey,communityTitle} from '../src/community-title';
-import {refreshOfficialArtwork} from './community-catalog';
+import {purgeLegacyLibrary} from './legacy-cleanup';
 import { packageMatches } from "../src/package-matching";
-import { torrentDirectory } from "./torrents";
 import {
   app,
   BrowserWindow,
@@ -43,7 +41,7 @@ import { StateStore } from "./state";
 import { CatalogService, appId, UnavailableGameError } from "./catalog";
 import { ownedGames } from "./ownership";
 import { httpsUrl } from "./http";
-import { loadSource, bundledSources, upgradeBundledSources, BUNDLED_CATALOG_VERSION, sourceKey, importSourceJson, refreshSource } from "./sources";
+import { loadSource, sourceKey, importSourceJson, refreshSource } from "./sources";
 import { DownloadManager } from "./downloads";
 import { extractZip, nativePackage, uninstallManaged } from "./installations";
 import { launchPlan, checkTarget, windowsExecutable } from "./platform";
@@ -64,7 +62,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 if (process.env.EMBER_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.EMBER_DATA_DIR));
-let win: BrowserWindow, downloads: DownloadManager, hostDownloads: HostDownloads;
+let win: BrowserWindow, downloads: DownloadManager;
 let quitting = false;
 let tray: Tray | undefined;
 const running = new Map<string, number>();
@@ -84,17 +82,11 @@ else
         state = new StateStore(path.join(root, "ember2.json"));
       await library.load();
       await state.load();
-      if(refreshOfficialArtwork(state.data.catalog))await state.save();
+      if(state.migrated)await state.save();
       const accounts = new AccountClient(root,{available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(value)});
       await accounts.load();
       const announcementRead=new AnnouncementRead(path.join(root,'announcement-read.json'));
       await announcementRead.load();
-      if ((state.data.defaultSourcesVersion || 0) < BUNDLED_CATALOG_VERSION && !process.env.EMBER_DATA_DIR) {
-        const supplied = await bundledSources(path.join(__dirname,'catalogs'));
-        state.data.sources = upgradeBundledSources(state.data.sources,supplied,state.data.defaultSourcesVersion||0);
-        state.data.defaultSourcesVersion = BUNDLED_CATALOG_VERSION;
-        await state.save();
-      }
       await library.mutate((d) => {
         for (const g of d.games) {
           if (["epic", "gog"].includes(g.store)) g.store = "local";
@@ -105,12 +97,9 @@ else
               : true;
         }
         d.settings = { wine: "", prefix: "", graphics: "default" };
-        d.games = d.games.filter(isPlayableEntry);
+        d.games = purgeLegacyLibrary(d.games.filter(isPlayableEntry));
       });
       const catalog = new CatalogService(state);
-      // Index every enabled local catalog before exposing the launcher UI.
-      // Store metadata and network availability must not determine inclusion.
-      catalog.community();
       let busy = false,
         updating = false,
         message = "",
@@ -131,20 +120,19 @@ else
       const notified=new Map(state.data.downloads.map(j=>[j.id,j.status]));
       observeChanges=()=>{for(const job of state.data.downloads){const old=notified.get(job.id);notified.set(job.id,job.status);if(old&&old!==job.status&&accounts.user&&Notification.isSupported()&&((job.status==='completed'&&state.data.preferences.notifyDownloads)||(job.status==='failed'&&state.data.preferences.notifyErrors))){try{new Notification({title:'Ember',body:job.status==='completed'?'A download has finished. Open Downloads to install it.':'A download needs attention. Open Downloads for details.'}).show()}catch{}}}};
 
-      hostDownloads = new HostDownloads(state, changed);
       const updaterSupported=app.isPackaged&&process.platform==='win32'&&!process.env.PORTABLE_EXECUTABLE_FILE;
       const updateDriver=updaterSupported?updaterDriver(await import('electron-updater')):undefined;
       const launcherUpdates=new LauncherUpdates(updateDriver,app.getVersion(),changed,{
         prepare:async()=>{
           if(running.size||installing)throw Error('Close running games and finish game installation before updating Ember.');
           updating=true;
-          await downloads.pauseForUpdate();await hostDownloads.pauseForUpdate();await state.save();
+          await downloads.pauseForUpdate();await state.save();
         },
         finish:async()=>{
-          await hostDownloads.shutdown();await library.mutate(()=>{});await state.save();
+          await library.mutate(()=>{});await state.save();
           quitting=true;
         },
-        recover:()=>{updating=false;quitting=false;hostDownloads.recoverAfterUpdate();},
+        recover:()=>{updating=false;quitting=false;},
         testRefresh:async()=>{
           await library.mutate(()=>{});await state.save();updating=false;
           setImmediate(()=>{if(win&&!win.isDestroyed())win.webContents.reloadIgnoringCache();});
@@ -158,8 +146,7 @@ else
       state.data.visits++;
       await state.save();
       protocol.handle("ember-art", async (request) => {
-        const bundled=/^ember-art:\/\/bundled\/(bloodborne\.(?:png|jpg)|god-of-war-iii\.(?:png|jpg)|13-sentinels\.jpg)$/.exec(request.url);
-        const file = bundled?path.join(__dirname,'ui',bundled[1]):artworkFile(request.url, art);
+        const file = artworkFile(request.url, art);
         if (!file || request.method !== "GET")
           return new Response("Not found", { status: 404 });
         try {
@@ -658,13 +645,13 @@ else
             const catalogId=job.package.steamAppId;
             const meta=catalogId?state.data.catalog[catalogId]:undefined;
             const title=meta?.title||communityTitle(job.package.title);
-            const roots=[torrentDirectory(job),...records.filter(r=>communityKey(r.name)===communityKey(title)).map(r=>r.directory)];
+            const roots=[job.destination,...records.filter(r=>communityKey(r.name)===communityKey(title)).map(r=>r.directory)];
             const candidates=await detectedExecutables(roots,title);
             let file=candidates.length===1?candidates[0]:undefined;
             if(file&&!manual){const stamp=await executableStamp(file).catch(()=>undefined);const previous=stableInstalls.get(file);if(stamp)stableInstalls.set(file,stamp);if(!stamp||previous!==stamp)continue;}
             if(!file&&manual){const choice=await dialog.showOpenDialog(win,{title:'Select the installed game executable (not Setup)',properties:['openFile'],defaultPath:roots[0],filters:[{name:'Game executable',extensions:process.platform==='win32'?['exe']:['app']}]});if(!choice.canceled)file=choice.filePaths[0];}
             if(!file)continue;
-            try{const g=await add(file,title,catalogId&&/^\d+$/.test(catalogId)?catalogId:undefined,catalogId?.startsWith('feed-')?catalogId:undefined);if(g){job.installedGameId=g.id;job.installationState='ready';job.installationError=undefined;await state.save();changed();}}catch(e){if(manual)throw e;}
+            try{const g=await add(file,title,catalogId&&/^\d+$/.test(catalogId)?catalogId:undefined);if(g){job.installedGameId=g.id;job.installationState='ready';job.installationError=undefined;await state.save();changed();}}catch(e){if(manual)throw e;}
           }
         }finally{detecting=false;}
       }
@@ -679,7 +666,6 @@ else
           await state.save(); changed();
         }};
         await Promise.all([worker(),worker()]);
-        catalog.community();
         })().finally(()=>{sourceSync=undefined});
         return sourceSync;
       }
@@ -864,7 +850,7 @@ else
             return catalog.search(p.kind, p.term, p.page);
           case "detail":
             if(String(p.id).startsWith('chart-'))return catalog.chartDetail(p.id,true);
-            return String(p.id).startsWith('feed-') ? catalog.communityDetail(p.id) : gameDetail(appId(p.id));
+            return gameDetail(appId(p.id));
           case "achievements": {
             const id = appId(p.id), g = library.data.games.find(g => g.steamId === id);
             if (!g) return;
@@ -893,8 +879,8 @@ else
             await state.save();return state.data.rankings;
           }
           case "saveGame": {
-            if(/^(feed|chart)-/.test(String(p.id))){
-              const m=String(p.id).startsWith('chart-')?await catalog.chartDetail(p.id):await catalog.communityDetail(p.id);
+            if(String(p.id).startsWith('chart-')){
+              const m=await catalog.chartDetail(p.id);
               if(!m.origin)return action('saveGame',{id:m.steamAppId||m.appId});
               await library.mutate(d=>{const g=d.games.find(g=>g.catalogId===m.appId);if(g)g.saved=!g.saved;else d.games.push({id:'steam-'+m.appId,catalogId:m.appId,name:m.title,executable:'',args:[],store:'local',platform:'native',seconds:0,description:m.description,added:new Date().toISOString(),saved:true,installed:false,owned:false});});return;
             }
@@ -955,7 +941,7 @@ else
             if(p.action==='rescan'){
               if(game.store==='steam'){await scan();return launchHealth(find(game.id),nativeTarget)}
               const records=await installationRecords();
-              const roots=[...(game.executable?[path.dirname(game.executable)]:[]),...(game.managed?[game.managed.directory]:[]),...state.data.downloads.filter(j=>j.installedGameId===game.id).map(j=>torrentDirectory(j)),...records.filter(r=>communityKey(r.name)===communityKey(game.name)).map(r=>r.directory)];
+              const roots=[...(game.executable?[path.dirname(game.executable)]:[]),...(game.managed?[game.managed.directory]:[]),...state.data.downloads.filter(j=>j.installedGameId===game.id).map(j=>j.destination),...records.filter(r=>communityKey(r.name)===communityKey(game.name)).map(r=>r.directory)];
               const matches=await detectedExecutables(roots,game.name);
               if(matches.length!==1)throw Error(matches.length?'Several executables found. Choose the game executable.':'No game executable found. Choose its installed executable manually.');
               executable=matches[0];
@@ -981,7 +967,6 @@ else
             return shell.openExternal("steam://install/" + id);
           }
           case "store":
-            if(String(p.id).startsWith('feed-')){const m=await catalog.communityDetail(p.id);if(!m.origin)return action('store',{id:m.steamAppId||m.appId});if(m.purchaseUrl)return shell.openExternal(m.purchaseUrl);throw Error('No verified official purchase page is available for this title.');}
             return shell.openExternal(
               "https://store.steampowered.com/app/" + appId(p.id) + "/",
             );
@@ -1025,7 +1010,6 @@ else
             state.data.preferences = {
               ...state.data.preferences,
               resumeDownloads:v.resumeDownloads!==false,
-              torrentNatTraversal:v.torrentNatTraversal===true,
               region: v.region,
               concurrency: v.concurrency,
               minimumPositive: v.minimumPositive,
@@ -1066,11 +1050,6 @@ else
           case "openDownload": {
             const job = state.data.downloads.find(j => j.id === p.id);
             if (!job) throw Error("Download not found.");
-            if (job.package.transport === "host") {
-              if (job.status === "completed" && job.outputPath) return shell.showItemInFolder(job.outputPath);
-              return hostDownloads.open(job);
-            }
-            if (job.package.transport === "torrent") return shell.openPath(torrentDirectory(job));
             return shell.showItemInFolder(downloads.file(job));
           }
           case "source": {
@@ -1112,8 +1091,7 @@ else
             if (!nativePackage(pkg.platforms, process.platform))
               throw Error("Package is not native to this platform.");
             if (p.appId) {
-              const meta = String(p.appId).startsWith('feed-') ? await catalog.communityDetail(p.appId) : await catalog.detail(appId(p.appId));
-              if(meta.isFree||meta.price==='Free')throw Error('Free games are available from the official store.');
+              const meta = await catalog.detail(appId(p.appId));
               if (!packageMatches(pkg, meta.origin?undefined:meta.appId, meta.title)) throw Error("Package does not match this game.");
               pkg.steamAppId = meta.appId;
             }
@@ -1126,8 +1104,6 @@ else
             return;
           }
           case "downloadControl": {
-            const hostJob = state.data.downloads.find(j => j.id === p.id && j.package.transport === "host");
-            if (hostJob) return hostDownloads.control(hostJob, p.action);
             if (p.action === "pauseAll") {
               await Promise.all(
                 state.data.downloads
@@ -1139,7 +1115,7 @@ else
                       "verifying",
                     ].includes(j.status),
                   )
-                  .map((j) => j.package.transport === "host" ? hostDownloads.control(j,"pause") : downloads.control(j.id, "pause")),
+                  .map((j) => downloads.control(j.id, "pause")),
               );
               return;
             }
@@ -1147,14 +1123,14 @@ else
               for (const j of state.data.downloads.filter(
                 (j) => j.status === "paused",
               ))
-                await (j.package.transport === "host" ? hostDownloads.control(j,"resume") : downloads.control(j.id, "resume"));
+                await downloads.control(j.id, "resume");
               return;
             }
             if (["cancel", "remove"].includes(p.action)) {
               const job = state.data.downloads.find((j) => j.id === p.id);
               if (
                 job &&
-                !job.package.transport && job.downloaded > 0 &&
+                job.downloaded > 0 &&
                 job.status !== "completed" &&
                 !(await confirm(
                   "Delete partial download?",
@@ -1354,7 +1330,7 @@ app.on("before-quit", (e) => {
     e.preventDefault();
     quitting = true;
     void (async()=>{
-      try {await hostDownloads?.shutdown();await downloads.shutdown();}
+      try {await downloads.shutdown();}
       catch(e) {console.error('Download shutdown failed:',e);}
       finally {app.quit();}
     })();

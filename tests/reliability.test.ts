@@ -107,13 +107,6 @@ test("automatic recovery only marks interrupted transfers, never manually paused
     assert.equal(entry.status, status);
     assert.notEqual(entry.resumeOnStartup, true);
   }
-  const host = job({
-    package: { ...pkg, transport: "host" },
-    status: "downloading",
-  });
-  recoverDownload(host);
-  assert.equal(host.status, "external");
-  assert.equal(host.resumeOnStartup, true);
   assert.equal(
     retryableDownloadError("Download server returned HTTP 503"),
     true,
@@ -121,10 +114,6 @@ test("automatic recovery only marks interrupted transfers, never manually paused
   assert.equal(retryableDownloadError("SHA-256 mismatch"), false);
   assert.equal(
     retryableDownloadError("Download server returned HTTP 403"),
-    false,
-  );
-  assert.equal(
-    retryableDownloadError("No peers supplied torrent metadata"),
     false,
   );
 });

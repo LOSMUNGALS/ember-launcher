@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
 export function GameRepair({
   id,
   name,
@@ -42,11 +43,10 @@ export function GameRepair({
     >
       <header>
         <div>
-          <p className="eyebrow">LAUNCH REPAIR</p>
           <h2>{name}</h2>
         </div>
         <button onClick={onClose} aria-label="Close launch repair">
-          ✕
+          <Icon name="x" size={18} />
         </button>
       </header>
       <p>
