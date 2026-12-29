@@ -24,7 +24,7 @@ try{
  const launch=async(name,{url=service.url,game,login=name,preferences={}}={})=>{
   const data=path.join(root,name),steam=path.join(data,'Steam');await mkdir(path.join(steam,'steamapps'),{recursive:true});
   const games=Object.entries(titles).map(([id,[title,minutes]],i)=>({id:'steam-'+id,steamId:id,name:title,executable:'',args:[],store:'steam',platform:'native',seconds:0,description:'',added:new Date().toISOString(),installed:false,owned:true,steam:{playtimeMinutes:minutes,lastPlayed:now-i*86400*3}}));
-  games.push({id:'local',name:'Local fixture',executable:path.join(process.env.SystemRoot||'C:/Windows','System32','ping.exe'),args:[],store:'local',platform:'native',seconds:0,description:'',added:new Date().toISOString(),installed:true});
+  games.push({id:'local',name:'Local fixture',executable:path.join(process.env.SystemRoot||'C:/Windows','System32','ping.exe'),args:[],store:'local',platform:'native',seconds:6000,description:'',added:new Date().toISOString(),installed:true});
   games.push({id:'hidden',steamId:'10',name:'Hidden game',executable:'',args:[],store:'steam',platform:'native',seconds:0,description:'',added:new Date().toISOString(),installed:false,owned:true,hidden:true,steam:{playtimeMinutes:77777}});
   await writeFile(path.join(data,'library.json'),JSON.stringify({version:1,steamRoots:[steam],games,settings:{wine:'',prefix:'',graphics:'default'}}));
   const days={};for(let i=0;i<300;i++)if((i*7919)%5<3){const d=new Date(Date.now()-i*864e5);days[`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`]=((i*3571)%200+10)*60;}
@@ -44,16 +44,19 @@ try{
   await page.getByRole('button',{name:'Your profile'}).click();await page.getByRole('heading',{name:'maya'}).waitFor();
   // Nothing leaves the computer before the player chose an audience.
   assert.equal((await theo.act('profile',{id:ids.maya})).games.length,0);await page.getByText('Who can see your games?').waitFor();await page.getByRole('button',{name:'Everyone on Ember'}).click();
-  await until(async()=>(await theo.act('profile',{id:ids.maya})).games.length===5,'games shared');const seen=await theo.act('profile',{id:ids.maya});assert.ok(!JSON.stringify(seen).includes('Hidden game')&&!JSON.stringify(seen).includes('@example.com'));
-  await page.locator('.played-games li').first().getByText('Stardew Valley').waitFor();await maya.shot('profile-own');
+  await until(async()=>(await theo.act('profile',{id:ids.maya})).games.length===6,'games shared');const seen=await theo.act('profile',{id:ids.maya});assert.ok(!JSON.stringify(seen).includes('Hidden game')&&!JSON.stringify(seen).includes('@example.com'));
+  await page.locator('.played-games li').first().getByText('Stardew Valley').waitFor();
+  // Games without artwork get a placeholder, which must stay inside its own small frame.
+  const contained=async p=>{const loose=await p.locator('.cover-fallback').evaluateAll(all=>all.filter(e=>{const a=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect();return a.width>b.width+1||a.height>b.height+1;}).length);assert.equal(loose,0,'Placeholder covers something else');};
+  await page.locator('.played-games .cover-fallback').first().waitFor();await contained(page);await maya.shot('profile-own');
   await page.getByRole('button',{name:'Edit profile'}).click();await page.getByLabel('Choose profile picture').setInputFiles(files.avatar);await page.getByLabel('Choose banner').setInputFiles(files.banner);
   await page.locator('.profile-banner.preview .user-avatar img').waitFor();await page.locator('.profile-banner.preview > img').waitFor();
   const size=await page.locator('.profile-banner.preview .user-avatar img').evaluate(i=>[i.naturalWidth,i.naturalHeight]);assert.deepEqual(size,[512,512]);
   await page.getByRole('button',{name:'Teal'}).click();await page.getByLabel('Bio').fill('Farming by day, dungeons by night.');
-  await page.getByRole('button',{name:'Favorite games',exact:true}).click();for(const g of ['hades','Portal 2']){await page.getByLabel('Add a game').fill(g);await page.getByLabel('Add a game').press('Enter');}
-  await page.getByRole('button',{name:'Favorite genre'}).click();await page.locator('.section-editor').nth(1).getByLabel('Text').fill('Roguelikes');await maya.shot('profile-edit');
+  await page.getByRole('button',{name:'Favorite games',exact:true}).click();for(const g of ['hades','Portal 2','A game without art']){await page.getByLabel('Add a game').fill(g);await page.getByLabel('Add a game').press('Enter');}
+  await page.getByRole('button',{name:'Favorite genre'}).click();await page.locator('.section-editor').nth(1).getByLabel('Text').fill('Roguelikes');await contained(page);await maya.shot('profile-edit');
   await page.getByRole('button',{name:'Save profile'}).click();await page.locator('.profile-page').waitFor();await page.locator('.profile-sections .cover-row li').nth(1).waitFor();await page.locator('.account-link img').waitFor();
-  const accent=()=>page.locator('.v2-app').evaluate(e=>getComputedStyle(e).getPropertyValue('--accent').trim());assert.equal(await accent(),'#2fb5c4');await maya.shot('profile-saved');await maya.nav('Library');assert.equal(await accent(),'#ff7b3a','The color stays on the profile');
+  const accent=()=>page.locator('.v2-app').evaluate(e=>getComputedStyle(e).getPropertyValue('--accent').trim());assert.equal(await accent(),'#2fb5c4');await contained(page);await maya.shot('profile-saved');await maya.nav('Library');assert.equal(await accent(),'#ff7b3a','The color stays on the profile');
   // Another player sees it, in that color, from the user list.
   await theo.nav('Users');await theo.page.locator('.person-row').nth(3).waitFor();assert.deepEqual((await theo.page.locator('.person strong').allInnerTexts()),['theo','LOSMUNGALS','maya','sam_plays']);await theo.shot('users');await theo.page.getByLabel("View maya's profile").click();
   await theo.page.getByText('Farming by day').waitFor();await until(async()=>await theo.page.locator('.v2-app').evaluate(e=>getComputedStyle(e).getPropertyValue('--accent').trim())==='#2fb5c4','visitor sees the color');assert.equal(await theo.page.getByRole('button',{name:'Edit profile'}).count(),0);await theo.shot('profile-visitor');
@@ -105,6 +108,10 @@ try{
   const again=await maya.act('send',{id:ids.theo,kind:'invite'}).then(()=>'',e=>String(e));assert.match(again,/again in \d+ seconds/);
   const {messages}=await theo.act('messages',{id:ids.maya}),joined=await theo.page.evaluate(invite=>window.ember2.call('joinInvite',{invite}),messages.at(-1).meta);assert.equal(joined.link,`steam://joinlobby/1966720/${lobby}/${host}`);
   await card.getByRole('button',{name:'Play Game'}).click();await card.getByText('Opening Lethal Company').waitFor();await theo.nav('Friends');await theo.page.getByText('Playing Lethal Company').first().waitFor();
+  // An invite to a game without a picture keeps its placeholder inside the card.
+  const kate=(await service.accounts.login({identifier:'maya',password:PASSWORD})).token,sent=await fetch(service.url+'/api/social/send',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+kate},body:JSON.stringify({id:ids.theo,kind:'text',text:'hey'})});assert.equal(sent.status,200);
+  await service.accounts.db.prepare("UPDATE messages SET meta=? WHERE kind='invite'").run(JSON.stringify({name:'Unknown game',appId:'999999999999'}));await theo.page.reload();await theo.nav('Friends');await theo.page.locator('.person-row').getByRole('button',{name:'Chat'}).click();
+  const art=theo.page.locator('.invite-art'),fill=art.locator('.cover-fallback');await fill.waitFor();const [a,b]=[await art.boundingBox(),await fill.boundingBox()];assert.ok(b.width<=a.width+1&&b.height<=a.height+1,'Placeholder covers something else');
   await picker.keyboard.press('Escape').catch(()=>{});await until(()=>picker.isClosed(),'Escape closes the picker');
   console.log('PASS: the invite list opens over the game, invites arrive as a card, Play Game builds the lobby link, and the 60 second wait holds.');
  }
