@@ -162,7 +162,7 @@ export function AchievementsPage({ revision, query, onOpenGame }: { revision?: n
     <div className="achievements-page" ref={top} data-page={"achievements-" + current.appId}>
       <div className="page-heading">
         <div className="achievement-game-heading">
-          <span className="achievement-cover"><GameCover key={current.appId} sources={[current.cover, ...steamCoverSources(current.appId)]} title={current.name} /></span>
+          <span className="achievement-cover"><GameCover key={current.appId} appId={current.appId} sources={[current.cover, ...steamCoverSources(current.appId)]} title={current.name} /></span>
           <div><button className="link" data-nav-back="" onClick={() => setSelected(undefined)}><Icon name="back" size={15} />All games</button><h1>{current.name}</h1></div>
         </div>
         <button onClick={() => onOpenGame(current.appId)}>Open game page</button>
@@ -221,7 +221,7 @@ export function AchievementsPage({ revision, query, onOpenGame }: { revision?: n
           {games.slice(0, limit).map((game) => (
             <li key={game.appId} data-nav-id={game.appId}>
               <button onClick={() => setSelected(game.appId)}>
-                <span className="achievement-cover"><GameCover sources={[game.cover, ...steamCoverSources(game.appId)]} title={game.name} /></span>
+                <span className="achievement-cover"><GameCover appId={game.appId} sources={[game.cover, ...steamCoverSources(game.appId)]} title={game.name} /></span>
                 <span className="achievement-game-text">
                   <strong>{game.name}</strong>
                   <span className="share-bar" aria-hidden="true"><i style={{ width: share(game) + "%" }} /></span>

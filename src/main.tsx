@@ -417,7 +417,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       <article className="v2-card" key={id} data-nav-id={id} onContextMenu={e => { e.preventDefault(); setContext({ game: g, meta: m, id, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 260)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 380)) }); }}>
         <button className="card-open" onClick={() => open(id)}>
           <div className="card-image">
-            <GameCover key={id + ":" + (m?.updated || "")} sources={[g?.customArtwork, m?.portrait, ...steamCoverSources(g?.steamId || m?.steamAppId || m?.appId, g?.artwork), m?.cover]} title={g?.name || m?.title || "Game"} />
+            <GameCover key={id + ":" + (m?.updated || "")} appId={g?.steamId || m?.steamAppId || m?.appId} sources={[g?.customArtwork, m?.portrait, ...steamCoverSources(g?.steamId || m?.steamAppId || m?.appId, g?.artwork), m?.cover]} title={g?.name || m?.title || "Game"} />
             {rank && <b className="rank">{rank}</b>}
             {hearth && <PadBadge meta={m} />}
             {badge && <span className={"card-status " + badge.toLowerCase().replace(/ /g, "-")}>{badge}</span>}
@@ -598,7 +598,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
               {recentSidebar.map(g => {
                 const m = g.steamId ? state.catalog[g.steamId] : g.catalogId ? state.catalog[g.catalogId] : undefined;
                 return <button key={g.id} className={detail === g.id ? "selected" : ""} onClick={() => open(g.id)} title={g.name}>
-                  <span className="recent-thumb"><GameCover sources={[g.customArtwork, ...steamCoverSources(g.steamId, g.artwork), m?.portrait, m?.cover]} title={g.name} /></span>
+                  <span className="recent-thumb"><GameCover appId={g.steamId} sources={[g.customArtwork, ...steamCoverSources(g.steamId, g.artwork), m?.portrait, m?.cover]} title={g.name} /></span>
                   <span className="nav-label">{g.name}</span>
                   {running(g) && <span className="running-dot" title="Running" />}
                 </button>;

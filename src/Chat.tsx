@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { GameCover } from "./GameCover";
 import { Layer } from "./Hearth";
 import { Icon } from "./icons";
+import { useSteamArt } from "./steam-art";
 import { Avatar, base64, cleanError, fitImage, pictureTypes, presenceKey, presenceText, social, steamArt, type SocialState } from "./people";
 import type { ChatMessage, FileMeta, Friend, GameInvite, SocialEvent } from "./social-types";
 
@@ -56,14 +57,14 @@ function Voice({ id, meta }: { id: number; meta: FileMeta }) {
   );
 }
 function Invite({ invite, mine, name }: { invite: GameInvite; mine: boolean; name: string }) {
-  const [status, setStatus] = useState(""), direct = Boolean(invite.lobby || invite.server);
+  const [status, setStatus] = useState(""), direct = Boolean(invite.lobby || invite.server), art = useSteamArt(invite.appId);
   const join = async () => {
     setStatus("Opening " + invite.name + "…");
     try { await window.ember2.call("joinInvite", { invite }); setTimeout(() => setStatus(""), 8000); } catch (e) { setStatus(cleanError(e)); }
   };
   return (
     <div className="chat-invite">
-      <span className="invite-art"><GameCover sources={[steamArt(invite.appId, "header.jpg")]} title={invite.name} /></span>
+      <span className="invite-art">{art && <GameCover sources={[art.header, steamArt(invite.appId, "header.jpg")]} title={invite.name} />}</span>
       <div><p>{mine ? `You invited ${name} to play` : `${name} invited you to play`}</p><strong>{invite.name}</strong>
         {!mine && <><button className="primary" onClick={() => void join()}><Icon name="play" size={15} />Play Game</button><small>{status || (direct ? "Takes you straight into the lobby." : "Opens the game. There was no open lobby to join.")}</small></>}</div>
     </div>

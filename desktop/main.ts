@@ -37,6 +37,7 @@ import { spawn, execFile } from "node:child_process";
 import { hearthZoom, imageExtensions, listFolder, NewsReader, readAttachment, runPower } from "./hearth";
 import type { HearthPrompt } from "../src/hearth-types";
 import { DayLog, SocialClient, currentLobby, describeMessage, joinLink, playedGames } from "./social";
+import { StoreItems, realName } from "./store-items";
 import { InviteWindow } from "./invite-window";
 import { inviteKeys, type CurrentGame, type SocialEvent, type SocialSettings } from "../src/social-types";
 import { AchievementTracker } from "./achievements";
@@ -544,7 +545,10 @@ else
       const heroArt = (id: string) => library.data.games.find((g) => g.steamId === id)?.hero || `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_hero.jpg`;
       const showAchievements = (events: AchievementEvent[]) =>
         overlay.show(events.map((event) => popupCard(event, event.kind === "everflame" ? heroArt(event.appId) : undefined)));
+      const store = new StoreItems(path.join(root, "store-items.json"), steamJson);
+      await store.load();
       const achievements = new AchievementTracker(root, {
+        nameOf: (id) => store.name(id),
         roots: steamFolders,
         account: steamAccount,
         games: () => library.data.games.flatMap((g) => (g.store === "steam" && g.steamId ? [{ appId: g.steamId, name: g.name }] : [])),
@@ -565,23 +569,18 @@ else
         });
       });
       let current: CurrentGame | undefined, greeted = "", lobbyAt = 0;
-      const gameNames: Record<string, string> = await readFile(path.join(root, "game-names.json"), "utf8").then(JSON.parse, () => ({}));
       const dayFile = path.join(root, "play-days.json"), dayLog = new DayLog(await readFile(dayFile, "utf8").then(JSON.parse, () => ({})));
       let tickAt = Date.now(), daysSaved = Date.now();
       const saveDays = async () => { daysSaved = Date.now(); await writeFile(dayFile, JSON.stringify(dayLog.days), { mode: 0o600 }); };
       const hiddenApps = () => new Set(library.data.games.flatMap((g) => (g.hidden && g.steamId ? [g.steamId] : [])));
-      const appName = (id: string) => library.data.games.find((g) => g.steamId === id)?.name || achievements.nameOf(id) || state.data.catalog[id]?.title || gameNames[id];
-      /** Steam lists every app by number; this fills in titles Ember hasn't met yet. */
-      const learnNames = async (ids: string[]) => {
-        const wanted = ids.filter((id) => gameNames[id] === undefined && !appName(id)).slice(0, 1500);
-        for (let i = 0; i < wanted.length; i += 50) {
-          const batch = wanted.slice(i, i + 50), query = { ids: batch.map((id) => ({ appid: Number(id) })), context: { language: "english", country_code: "US" }, data_request: {} };
-          const rows = (await steamJson("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + encodeURIComponent(JSON.stringify(query))))?.response?.store_items;
-          if (!Array.isArray(rows)) return;
-          // Type 0 is a game; tools, soundtracks and videos are not something you play.
-          for (const id of batch) { const row = rows.find((entry: any) => String(entry?.appid) === id); gameNames[id] = row?.success === 1 && row.type === 0 ? String(row.name).slice(0, 200) : ""; }
-        }
-        if (wanted.length) await writeFile(path.join(root, "game-names.json"), JSON.stringify(gameNames), { mode: 0o600 });
+      const appName = (id: string) => realName(library.data.games.find((g) => g.steamId === id)?.name) || achievements.nameOf(id) || state.data.catalog[id]?.title || store.name(id);
+      /** Gives titles to games that ownership data only knows by number. */
+      const nameUnknown = async () => {
+        const nameless = library.data.games.filter((g) => g.store === "steam" && g.steamId && !realName(g.name));
+        await store.lookup([...nameless.map((g) => g.steamId!), ...achievements.overview().games.filter((g) => !realName(g.name)).map((g) => g.appId)]);
+        if (!nameless.some((g) => store.name(g.steamId!))) return;
+        await library.mutate((d) => { for (const g of d.games) if (g.store === "steam" && g.steamId && !realName(g.name)) g.name = store.name(g.steamId) || g.name; });
+        changed();
       };
       const socialSettings = (): SocialSettings => ({
         ready: state.data.preferences.socialReady === true, shareGame: state.data.preferences.shareGame !== false, notifyMessages: state.data.preferences.notifyMessages !== false,
@@ -602,10 +601,11 @@ else
             const text = await readFile(path.join(folder, "userdata", account!, "config", "localconfig.vdf"), "utf8").catch(() => undefined);
             if (text) { try { playtimes = localPlaytimes(text); } catch { /* Steam may be writing it. */ } break; }
           }
-          await learnNames(Object.keys(playtimes).filter((id) => playtimes[id].minutes)).catch(() => {});
+          await nameUnknown().catch(() => {});
+          await store.lookup(Object.keys(playtimes).filter((id) => playtimes[id].minutes && !appName(id)));
           const games = playedGames({
             library: library.data.games.map((g) => ({ appId: g.store === "steam" ? g.steamId : undefined, name: g.name, hidden: g.hidden, minutes: g.store === "steam" ? g.steam?.playtimeMinutes ?? 0 : g.seconds / 60, last: g.store === "steam" ? g.steam?.lastPlayed : g.lastPlayed ? Math.round(Date.parse(g.lastPlayed) / 1000) : undefined })),
-            playtimes, achievements: achievements.overview().games, hidden: hiddenApps(), names: Object.fromEntries(Object.keys(playtimes).map((id) => [id, appName(id) || ""])),
+            playtimes, achievements: achievements.overview().games, hidden: hiddenApps(), names: Object.fromEntries(Object.keys(playtimes).map((id) => [id, (appName(id) !== store.name(id) || store.isGame(id) ? appName(id) : "") || ""])),
           });
           const days = dayLog.minutes(), next = accounts.sessionIdentity() + JSON.stringify([games, days]);
           if (next !== shared) { await socialRequest("stats", { games, days }); shared = next; }
@@ -933,6 +933,7 @@ else
           if(Object.keys(p).length){await state.save();void watchGame().catch(()=>{});}
           return socialSettings();
         }
+        if(type==='steamArt'){if(!Array.isArray(p.ids)||p.ids.length>500)throw Error('Invalid games.');return store.lookup(p.ids.map(String));}
         if(type==='currentGame')return current;
         if(type==='shareGames')return shareGames(true);
         await accounts.require();
@@ -1534,7 +1535,7 @@ else
         try {
           return await action(type, p);
         } finally {
-          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames'].includes(type)) changed();
+          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt'].includes(type)) changed();
         }
       });
       ipcMain.handle("ember-prompt-reply", (event, id, value) => {
@@ -1636,7 +1637,7 @@ else
       let watching = false;
       const gamePoll = setInterval(() => { if (watching) return; watching = true; void watchGame().catch(() => {}).finally(() => { watching = false; }); }, process.env.EMBER_DATA_DIR ? 1000 : 6000);
       gamePoll.unref();
-      const sharePoll = setInterval(() => void shareGames().catch(() => {}), 60000);
+      const sharePoll = setInterval(() => { void nameUnknown().catch(() => {}); void shareGames().catch(() => {}); }, 60000);
       sharePoll.unref();
       app.on("will-quit", () => globalShortcut.unregisterAll());
       let asking = false;

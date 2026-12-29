@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { renameWithRetry } from "./atomic-rename";
 import { steamPortrait } from "./store-assets";
+import { realName } from "./store-items";
 import { achievementIcon, parseSchema, parseUnlocks, type StatsSchema } from "./steam-stats";
 import type { AchievementEvent, AchievementGameDetail, AchievementGameSummary, AchievementItem, AchievementOverview, RecentUnlock } from "../src/achievement-types";
 
@@ -27,6 +28,8 @@ export interface TrackerOptions {
   account: () => Promise<string | undefined>;
   /** Library games, so titles that were never started are listed too. */
   games: () => { appId: string; name: string }[];
+  /** Titles learned from the store, for games known only by number. */
+  nameOf?: (appId: string) => string | undefined;
   /** Steam Web API access when the user connected an account. */
   credentials: () => Promise<{ steamId: string; key: string } | undefined>;
   get: (url: string) => Promise<any>;
@@ -239,7 +242,7 @@ export class AchievementTracker {
   /** The title Steam itself uses, if this game has been seen. */
   nameOf(appId: string) { return this.catalog[appId]?.name || undefined; }
   private name(appId: string) {
-    return this.options.games().find((game) => game.appId === appId)?.name || this.catalog[appId]?.name || "Steam game " + appId;
+    return realName(this.options.games().find((game) => game.appId === appId)?.name) || this.catalog[appId]?.name || this.options.nameOf?.(appId) || "Steam game " + appId;
   }
 
   /** Loads the public list with global percentages unless it is recent enough. */
@@ -332,7 +335,7 @@ export class AchievementTracker {
       // Games merely viewed on a store page are not part of the player's totals.
       if (!entry.items.length || !(entry.played || names.has(appId))) continue;
       const summary = this.summary(appId), known = progress?.unlocked[appId] || {};
-      summary.name = names.get(appId) || summary.name;
+      summary.name = realName(names.get(appId)) || summary.name;
       games.push(summary);
       for (const item of entry.items)
         if (known[item.id] !== undefined) unlocked.push({ ...item, unlockedAt: known[item.id], appId, game: summary.name });

@@ -44,7 +44,7 @@ small.away { color: var(--warn); }
 .profile-sections h2 { margin-bottom: 12px; overflow-wrap: anywhere; }
 .profile-sections p { color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
 .cover-row { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 16px 14px; }
-.cover-row button { display: grid; justify-items: stretch; gap: 3px; width: 100%; min-height: 0; padding: 0; background: transparent; border: 0; text-align: left; white-space: normal; opacity: 1; }
+.cover-row button { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 3px; width: 100%; min-height: 0; padding: 0; background: transparent; border: 0; text-align: left; white-space: normal; opacity: 1; }
 .cover-row button:disabled { cursor: default; }
 .cover-row button > span { position: relative; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-s); background: var(--surface-3); margin-bottom: 4px; }
 .cover-row button > span > img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -79,7 +79,9 @@ small.away { color: var(--warn); }
 .chart-tip { position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 6px)); padding: 4px 9px; border-radius: 5px; font-size: 12px; white-space: nowrap; pointer-events: none; color: var(--text); background: var(--surface-4); border: 1px solid var(--line-2); }
 .tiny-cover { position: relative; flex: none; width: 34px; height: 48px; border-radius: 4px; overflow: hidden; background: var(--surface-3); }
 .tiny-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.tiny-cover .cover-fallback { font-size: 0 !important; padding: 0; }
+.tiny-cover .cover-fallback { display: block; font-size: 0 !important; line-height: 48px; padding: 0; }
+.tiny-cover .cover-fallback::first-letter { font-size: 17px; }
+.game-picker .tiny-cover .cover-fallback { line-height: 36px; }
 .most-played ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 14px; }
 .most-played li { display: flex; align-items: center; gap: 12px; }
 .most-played li > div { flex: 1; min-width: 0; display: grid; gap: 7px; }

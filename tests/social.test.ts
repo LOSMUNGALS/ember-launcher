@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DayLog, SocialClient, currentLobby, describeMessage, joinLink, playedGames } from "../desktop/social";
+import { mkdtemp } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { StoreItems } from "../desktop/store-items";
 import { accentVars, contrast } from "../src/profile-colors";
 
 const host = "76561198000000000", lobby = "109775241234567890";
@@ -60,4 +64,28 @@ test("every profile color stays readable, and messages are described", () => {
   }
   assert.deepEqual(accentVars("red"), {});
   assert.equal(describeMessage({ id: 1, sender: 1, body: "", created: 1, kind: "invite", meta: { name: "Hades", appId: "1" } }), "Invited you to play Hades");
+});
+
+test("store answers give real addresses and names, are remembered, and refreshed later", async () => {
+  const file = path.join(await mkdtemp(path.join(os.tmpdir(), "ember-items-")), "items.json"), asked: number[][] = [];
+  let now = 1e12, online = true;
+  const get = async (url: string) => {
+    if (!online) throw Error("offline");
+    const ids = JSON.parse(new URL(url).searchParams.get("input_json")!).ids.map((entry: any) => entry.appid);
+    asked.push(ids);
+    return { response: { store_items: [{ appid: 3527290, success: 1, type: 0, name: "PEAK", assets: { asset_url_format: "steam/apps/3527290/${FILENAME}?t=1", library_capsule: "480bd8/library_600x900.jpg", header: "../evil.jpg" } }] } };
+  };
+  const store = new StoreItems(file, get, () => now);
+  const found = await store.lookup(["3527290", "7", "nope"]);
+  assert.equal(found["3527290"].cover, "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3527290/480bd8/library_600x900.jpg?t=1");
+  assert.equal(found["3527290"].header, undefined); assert.deepEqual(found["7"], { cover: undefined, header: undefined, hero: undefined }); assert.equal(found.nope, undefined);
+  await store.lookup(["3527290", "7"]); assert.equal(asked.length, 1);
+  now += 2 * 86400000; await store.lookup(["3527290", "7"]); assert.deepEqual(asked[1], [7], "Games without a picture are asked about again sooner");
+  const later = new StoreItems(file, get, () => now + 30 * 86400000); await later.load(); online = false;
+  assert.ok((await later.lookup(["3527290"]))["3527290"].cover, "Old answers still work offline"); assert.equal(later.name("3527290"), "PEAK");
+});
+test("a real title always beats a numbered stand-in", () => {
+  const input = { library: [{ appId: "253230", name: "Steam game 253230", minutes: 10 }], playtimes: {}, hidden: new Set<string>(), achievements: [{ appId: "253230", name: "Steam game 253230", total: 46, unlocked: 46 }] };
+  assert.equal(playedGames({ ...input, names: { 253230: "A Hat in Time" } })[0].name, "A Hat in Time");
+  assert.equal(playedGames({ ...input, names: {} })[0].name, "Steam game 253230");
 });

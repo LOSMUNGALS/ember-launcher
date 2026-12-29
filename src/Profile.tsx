@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { GameCover } from "./GameCover";
 import { Icon } from "./icons";
 import { steamCoverSources } from "./steam-covers";
+import { useSteamArt } from "./steam-art";
 import { Avatar, PersonActions, cleanError, dataUrl, fitImage, playtime, plural, presenceKey, presenceText, social, steamArt, useImage, validAccent, type SocialState } from "./people";
 import type { PlayedGame, PlayingGame, Profile, ProfileSection, Visibility } from "./social-types";
 
 const date = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(undefined, { dateStyle: "medium" });
-const cover = (game: PlayingGame) => <GameCover sources={steamCoverSources(game.appId)} title={game.name} />;
+const cover = (game: PlayingGame) => <GameCover appId={game.appId} sources={steamCoverSources(game.appId)} title={game.name} />;
 const audiences: [Visibility, string][] = [["everyone", "Everyone on Ember"], ["friends", "Friends only"], ["private", "Only me"]];
 const swatches: [string, string][] = [["", "Ember orange"], ["#e5484d", "Red"], ["#e54666", "Rose"], ["#8e6cf0", "Violet"], ["#4c8dff", "Blue"], ["#2fb5c4", "Teal"], ["#46a758", "Green"], ["#d9a514", "Gold"], ["#b8b2ab", "Silver"]];
 
@@ -76,6 +77,7 @@ export function ProfilePage({ id, self, state, ready, from, onBack, onReady, onT
   const live = state.data?.friends.find((f) => f.id === id), presence = live ? live.presence : profile?.presence ?? null;
   const banner = useImage(id, "banner", profile?.banner || 0);
   const games = useMemo(() => [...(profile?.games || [])].sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : sort === "recent" ? (b.last || 0) - (a.last || 0) : b.minutes - a.minutes)), [profile?.games, sort]);
+  const favorite = profile?.games.length ? profile.games.reduce((top, g) => (g.minutes > top.minutes ? g : top)).appId : undefined, favoriteArt = useSteamArt(favorite, Boolean(profile && !profile.banner));
   if (!profile) return (
     <>
       {from && <button className="link profile-back" data-nav-back="" onClick={onBack}><Icon name="back" size={15} />{from}</button>}
@@ -85,7 +87,7 @@ export function ProfilePage({ id, self, state, ready, from, onBack, onReady, onT
   if (editing) return <ProfileEditor profile={profile} banner={banner} onTheme={onTheme} onClose={(saved) => { setEditing(false); if (saved) { void load(); void state.reload(); } }} />;
   const total = profile.games.reduce((sum, g) => sum + g.minutes, 0), most = [...profile.games].sort((a, b) => b.minutes - a.minutes).filter((g) => g.minutes).slice(0, 5);
   const flames = profile.games.filter((g) => g.everflame !== undefined).sort((a, b) => (b.everflame || 0) - (a.everflame || 0));
-  const unlocked = profile.games.reduce((sum, g) => sum + (g.unlocked || 0), 0), art = banner || (most[0]?.appId ? steamArt(most[0].appId, "library_hero.jpg") : undefined);
+  const unlocked = profile.games.reduce((sum, g) => sum + (g.unlocked || 0), 0), art = banner || (!profile.banner && favorite && favoriteArt ? favoriteArt.hero || steamArt(favorite, "library_hero.jpg") : undefined);
   const setAudience = async (visibility: Visibility) => {
     setSaving(true); setError("");
     try {

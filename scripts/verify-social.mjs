@@ -20,7 +20,7 @@ const service=await startService({directory:path.join(root,'accounts'),port:0,ad
 try{
  await service.accounts.bootstrap(PASSWORD);const admin=(await service.accounts.login({identifier:'test@example.com',password:PASSWORD})).token,ids={};
  for(const name of ['maya','theo','sam_plays']){await service.accounts.register({email:name+'@example.com',username:name,password:PASSWORD});ids[name]=Number((await service.accounts.requests(admin)).find(u=>u.username===name).id);await service.accounts.decide(admin,ids[name],'approved');}
- const titles={1145360:['Hades',5200],413150:['Stardew Valley',9100],620:['Portal 2',900],105600:['Terraria',2600],1966720:['Lethal Company',1400]},now=Math.round(Date.now()/1000);
+ const titles={1145360:['Hades',5200],413150:['Stardew Valley',9100],620:['Portal 2',900],105600:['Terraria',2600],1966720:['Lethal Company',1400],3527290:['PEAK',3642],253230:['Steam game 253230',2880]},now=Math.round(Date.now()/1000);
  const launch=async(name,{url=service.url,game,login=name,preferences={}}={})=>{
   const data=path.join(root,name),steam=path.join(data,'Steam');await mkdir(path.join(steam,'steamapps'),{recursive:true});
   const games=Object.entries(titles).map(([id,[title,minutes]],i)=>({id:'steam-'+id,steamId:id,name:title,executable:'',args:[],store:'steam',platform:'native',seconds:0,description:'',added:new Date().toISOString(),installed:false,owned:true,steam:{playtimeMinutes:minutes,lastPlayed:now-i*86400*3}}));
@@ -44,11 +44,13 @@ try{
   await page.getByRole('button',{name:'Your profile'}).click();await page.getByRole('heading',{name:'maya'}).waitFor();
   // Nothing leaves the computer before the player chose an audience.
   assert.equal((await theo.act('profile',{id:ids.maya})).games.length,0);await page.getByText('Who can see your games?').waitFor();await page.getByRole('button',{name:'Everyone on Ember'}).click();
-  await until(async()=>(await theo.act('profile',{id:ids.maya})).games.length===6,'games shared');const seen=await theo.act('profile',{id:ids.maya});assert.ok(!JSON.stringify(seen).includes('Hidden game')&&!JSON.stringify(seen).includes('@example.com'));
+  await until(async()=>(await theo.act('profile',{id:ids.maya})).games.length===8,'games shared');const seen=await theo.act('profile',{id:ids.maya});assert.ok(!JSON.stringify(seen).includes('Hidden game')&&!JSON.stringify(seen).includes('@example.com'));
   await page.locator('.played-games li').first().getByText('Stardew Valley').waitFor();
   // Games without artwork get a placeholder, which must stay inside its own small frame.
   const contained=async p=>{const loose=await p.locator('.cover-fallback').evaluateAll(all=>all.filter(e=>{const a=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect();return a.width>b.width+1||a.height>b.height+1;}).length);assert.equal(loose,0,'Placeholder covers something else');};
-  await page.locator('.played-games .cover-fallback').first().waitFor();await contained(page);await maya.shot('profile-own');
+  await page.locator('.played-games .cover-fallback').first().waitFor();await contained(page);
+  // Newer games keep their covers at addresses only the store knows, and numbered stand-in names are replaced.
+  const row=(p,name)=>p.locator('.played-games li').filter({hasText:name});await until(async()=>await row(page,'PEAK').locator('img').evaluateAll(all=>all.some(i=>i.complete&&i.naturalWidth>0&&/3527290\/[0-9a-f]{20,}/.test(i.src))),'PEAK cover');await row(page,'A Hat in Time').waitFor();assert.equal(await page.getByText('Steam game 253230').count(),0);await maya.shot('profile-own');
   await page.getByRole('button',{name:'Edit profile'}).click();await page.getByLabel('Choose profile picture').setInputFiles(files.avatar);await page.getByLabel('Choose banner').setInputFiles(files.banner);
   await page.locator('.profile-banner.preview .user-avatar img').waitFor();await page.locator('.profile-banner.preview > img').waitFor();
   const size=await page.locator('.profile-banner.preview .user-avatar img').evaluate(i=>[i.naturalWidth,i.naturalHeight]);assert.deepEqual(size,[512,512]);
@@ -63,8 +65,8 @@ try{
   await theo.page.locator('.played-games button').first().click();await theo.page.locator('.v2-page.is-detail').waitFor();await theo.page.getByRole('button',{name:'Back',exact:true}).click();await theo.page.getByText('Farming by day').waitFor();await theo.page.getByRole('button',{name:'Users'}).last().click();await theo.page.getByRole('heading',{name:'Users'}).waitFor();
   // Everflames are shown from what a player shared.
   const sam=(await service.accounts.login({identifier:'sam_plays',password:PASSWORD})).token,post=(action,body)=>fetch(service.url+'/api/social/'+action,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+sam},body:JSON.stringify(body)});
-  await post('saveProfile',{bio:'',accent:'#8e6cf0',visibility:'everyone',sections:[]});await post('stats',{games:[[1145360,'Hades',49],[367520,'Hollow Knight',63],[620,'Portal 2',51]].map(([id,name,n],i)=>({appId:String(id),name,minutes:4000-i*900,last:now-i*86400,total:n,unlocked:i<2?n:20,...(i<2?{everflame:now-i*864000}:{})})),days:{}});
-  await theo.page.getByLabel("View sam_plays's profile").click();await until(async()=>await theo.page.locator('.flames li').count()===2,'Everflames');assert.equal((await theo.page.locator('.flame-count').innerText()).trim(),'2');await theo.shot('profile-everflames');await theo.nav('Users');
+  await post('saveProfile',{bio:'',accent:'#8e6cf0',visibility:'everyone',sections:[]});await post('stats',{games:[[1145360,'Hades',49],[367520,'Hollow Knight',63],[620,'Portal 2',51],[3527290,'PEAK',64],[999999999998,'Gone from Steam',9]].map(([id,name,n],i)=>({appId:String(id),name,minutes:4000-i*700,last:now-i*86400,total:n,unlocked:i!==2?n:20,...(i!==2?{everflame:now-i*864000}:{})})),days:{}});
+  await theo.page.getByLabel("View sam_plays's profile").click();await until(async()=>await theo.page.locator('.flames li').count()===4,'Everflames');await until(async()=>await theo.page.locator('.flames li img').count()===3,'covers');const sizes=await theo.page.locator('.flames button > span').evaluateAll(all=>all.map(e=>{const r=e.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height);}));assert.equal(new Set(sizes).size,1,'Covers are not the same size: '+sizes);await theo.page.locator('.flames').scrollIntoViewIfNeeded();assert.equal((await theo.page.locator('.flame-count').innerText()).trim(),'4');await theo.shot('profile-everflames');await theo.nav('Users');
   await maya.page.getByRole('button',{name:'Your profile'}).click();await maya.page.getByLabel('Who can see your games and playtime').selectOption('private');await until(async()=>(await theo.act('profile',{id:ids.maya})).gamesHidden,'made private');
   await theo.page.getByLabel("View maya's profile").click();await theo.page.getByText('keeps their games and playtime private').waitFor();
   console.log('PASS: profiles share only what was chosen; picture, banner, color, sections and privacy work for both players.');

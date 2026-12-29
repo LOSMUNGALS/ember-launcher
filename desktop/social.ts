@@ -1,4 +1,5 @@
 import type { ChatMessage, CurrentGame, GameInvite, PlayedGame, Presence, SocialEvent } from "../src/social-types";
+import { realName } from "./store-items";
 
 interface Cursor { boot: string; seq: number }
 export interface SocialOptions {
@@ -78,7 +79,7 @@ export function playedGames({ library, playtimes, achievements, names, hidden }:
   const games = new Map<string, PlayedGame>();
   const merge = (key: string, value: Partial<PlayedGame> & { name: string }) => {
     const old = games.get(key);
-    games.set(key, { ...old, ...value, name: old?.name || value.name, minutes: Math.max(old?.minutes ?? 0, value.minutes ?? 0), ...(old?.last || value.last ? { last: Math.max(old?.last ?? 0, value.last ?? 0) } : {}) });
+    games.set(key, { ...old, ...value, name: realName(old?.name) || realName(value.name) || realName(names[key]) || old?.name || value.name, minutes: Math.max(old?.minutes ?? 0, value.minutes ?? 0), ...(old?.last || value.last ? { last: Math.max(old?.last ?? 0, value.last ?? 0) } : {}) });
   };
   for (const g of library) if (!g.hidden) merge(g.appId || "local:" + g.name.toLowerCase(), { name: g.name, appId: g.appId, minutes: Math.round(g.minutes), last: g.last });
   for (const g of achievements) if (!hidden.has(g.appId) && (g.unlocked || games.has(g.appId))) merge(g.appId, { name: g.name, appId: g.appId, total: g.total, unlocked: g.unlocked, last: g.lastUnlock, ...(g.everflame !== undefined ? { everflame: g.everflame } : {}) });

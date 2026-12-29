@@ -15,7 +15,7 @@ const actions = new Set([
   "catalog",
   "detail",
   "detectInstall",
-  "achievements", "achievementOverview", "achievementSettings", "achievementTest", "gameNews", "hearthMode", "hearthPower", "hearthFiles", "hearthImage", "social", "socialSettings", "saveChatFile", "currentGame", "joinInvite", "openInvites", "shareGames",
+  "achievements", "achievementOverview", "achievementSettings", "achievementTest", "gameNews", "hearthMode", "hearthPower", "hearthFiles", "hearthImage", "social", "socialSettings", "saveChatFile", "currentGame", "joinInvite", "openInvites", "shareGames", "steamArt",
   "rankings",
   "saveGame",
   "removeGame",
