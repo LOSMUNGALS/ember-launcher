@@ -189,7 +189,7 @@ function Boot({ onEnd }: { onEnd: () => void }) {
 export function HearthLayer() {
   const [state, setState] = useState<HearthState>(), [boot, setBoot] = useState(false), [layer, setLayer] = useState(0);
   const [field, setField] = useState<HTMLInputElement | HTMLTextAreaElement>(), [choice, setChoice] = useState<HTMLSelectElement>(), [power, setPower] = useState(false);
-  const [prompts, setPrompts] = useState<HearthPrompt[]>([]), [hint, setHint] = useState<Hint>({}), [family, setFamily] = useState<PadFamily>("keyboard");
+  const [prompts, setPrompts] = useState<HearthPrompt[]>([]), [hint, setHint] = useState<Hint>({}), [family, setFamily] = useState<PadFamily>("keyboard"), [notice, setNotice] = useState("");
   const on = state?.hearth === true;
   useEffect(() => {
     let active = true, last: boolean | undefined;
@@ -220,12 +220,13 @@ export function HearthLayer() {
         transfer.items.add(new File([bytes], image.name, { type: image.type }));
         element.files = transfer.files;
         element.dispatchEvent(new Event("change", { bubbles: true }));
-      }).catch(() => {}),
+      }).catch((e) => setNotice(String(e).replace(/^Error:.*?Error: /, ""))),
     });
     return () => { stop(); removeEventListener("hearth-power", openPower); };
   }, [on, state === undefined]);
   const endBoot = useCallback(() => setBoot(false), []);
   if (!on) return null;
+  const closeNotice = () => setNotice("");
   const prompt = prompts[0], answer = (value: unknown) => { setPrompts((old) => old.slice(1)); void window.ember2.answerPrompt(prompt.id, value); };
   return <>
     {power && <PowerMenu onClose={() => setPower(false)} onExit={() => { setPower(false); void window.ember2.call("hearthMode", { on: false }); }} />}
@@ -239,6 +240,7 @@ export function HearthLayer() {
       // Searching is over once the text is in, so go straight to the results.
       if (field.closest(".v2-topbar")) { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); field.blur(); setTimeout(() => dispatchEvent(new CustomEvent("hearth-restart")), 420); }
     }} />}
+    {notice && <Layer label="Message" className="hearth-question" role="alertdialog" onClose={closeNotice}><h2>That file can't be used</h2><p>{notice}</p><div className="actions"><button data-autofocus="" className="primary" onClick={closeNotice}>OK</button></div></Layer>}
     {!boot && <HintBar hint={hint} family={family} layer={layer} />}
     {boot && <Boot onEnd={endBoot} />}
   </>;

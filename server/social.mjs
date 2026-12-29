@@ -74,7 +74,7 @@ export async function socialAction(db,me,action,p,hub,now){
  const friend=async id=>{if((await relation(id))?.status!=='accepted'||await blocked(id))fail(403,'You can only do this with friends.');};
  const linked=(row,id)=>row?.status==='accepted'?'friend':row?.status==='pending'?(row.requester===id?'outgoing':'incoming'):'none';
  const limit=(name,max,ms,message='You’re doing that too quickly. Wait a moment.')=>{if(!hub.allow(name+':'+me.id,max,ms))fail(429,message);};
- const profile=async()=>await run('INSERT OR IGNORE INTO profiles(userId) VALUES(?)',me.id);
+ const profile=async()=>await run("INSERT OR IGNORE INTO profiles(userId,visibility) VALUES(?,'private')",me.id);
  const message=row=>({id:Number(row.id),sender:Number(row.sender),kind:row.kind,body:row.body,meta:JSON.parse(row.meta),created:Number(row.created)});
  switch(action){
   case 'users':{
@@ -84,7 +84,7 @@ export async function socialAction(db,me,action,p,hub,now){
   }
   case 'profile':{
    const id=p.id===undefined?me.id:userId(p.id),user=await person(id),row=await one('SELECT * FROM profiles WHERE userId=?',id),link=id===me.id?'self':linked(await relation(id),me.id);
-   const created=await one('SELECT created FROM users WHERE id=?',id),visibility=row?.visibility||'everyone',open=link==='self'||visibility==='everyone'||(visibility==='friends'&&link==='friend');
+   const created=await one('SELECT created FROM users WHERE id=?',id),visibility=row?.visibility||'private',open=link==='self'||visibility==='everyone'||(visibility==='friends'&&link==='friend');
    const friends=await one("SELECT COUNT(*) n FROM friendships f JOIN users u ON u.id=CASE WHEN f.low=? THEN f.high ELSE f.low END WHERE (f.low=? OR f.high=?) AND f.status='accepted' AND u.status='approved'",id,id,id);
    return {...user,relation:link,joined:Number(created.created),friends:Number(friends.n),banner:Number(row?.banner||0),bio:row?.bio||'',sections:JSON.parse(row?.sections||'[]'),visibility,
     gamesHidden:!open,games:open?JSON.parse(row?.games||'[]'):[],days:open?JSON.parse(row?.days||'{}'):{},gamesUpdated:open?Number(row?.gamesUpdated||0):0,presence:link==='friend'||link==='self'?hub.see(id):null};
@@ -109,7 +109,9 @@ export async function socialAction(db,me,action,p,hub,now){
    return {data:(await one('SELECT data FROM profile_images WHERE userId=? AND kind=?',id,p.kind))?.data||null};
   }
   case 'stats':{
-   limit('stats',12,60000);const games=validStats(p.games),days=validDays(p.days);await profile();
+   limit('stats',12,60000);const games=validStats(p.games),sent=validDays(p.days);await profile();
+   // Each computer only knows the days it was used on, so a second one adds to the calendar.
+   const known=JSON.parse((await one('SELECT days FROM profiles WHERE userId=?',me.id))?.days||'{}'),days=validDays(Object.fromEntries([...new Set([...Object.keys(known),...Object.keys(sent)])].map(day=>[day,Math.max(known[day]||0,sent[day]||0)])));
    await run('UPDATE profiles SET games=?,days=?,gamesUpdated=? WHERE userId=?',JSON.stringify(games),JSON.stringify(days),now(),me.id);return {saved:games.length};
   }
   case 'friends':{
@@ -185,6 +187,8 @@ export async function socialAction(db,me,action,p,hub,now){
   default:fail(404,'Not found.');
  }
 }
+/** One running copy of Ember; the same account can be open on several computers. */
+export const validDevice=value=>/^[a-zA-Z0-9-]{1,40}$/.test(value||'')?value:'';
 /** Friends to tell when someone comes online, leaves or starts a game. */
 export async function friendIds(db,id){return (await db.prepare("SELECT CASE WHEN low=? THEN high ELSE low END friend FROM friendships WHERE (low=? OR high=?) AND status='accepted'").all(id,id,id)).map(r=>Number(r.friend));}
 export function validPresence(p){

@@ -41,9 +41,10 @@ for(const kind of ['local','hosted']){
   await ana.do('unblock',{id:ben.id});assert.equal((await ben.do('profile',{id:ana.id})).relation,'none');assert.ok(cid);
  });
  run('profiles save, validate and respect who may see games',async({ana,ben,cid})=>{
+  await ana.do('stats',{games:[{name:'Early',minutes:9}],days:{'2026-11-30':20,'2026-12-01':30}});assert.equal((await cid.do('profile',{id:ana.id})).gamesHidden,true,'Nothing is shown before a choice is made');
   await ana.do('stats',{games:[{appId:'620',name:'Portal 2',minutes:900,last:1700000000,total:51,unlocked:51,everflame:1700000000},{name:'Local',minutes:5},{appId:'620',name:'Again',minutes:1},{name:''}],days:{'2026-12-01':90,'2026-12-02':9999,nope:5,'2026-12-03':-1}});
   const save=extra=>ana.do('saveProfile',{bio:'Hello',accent:'#FF7B3A',visibility:'friends',sections:[{kind:'games',title:'Favorites',games:[{appId:'620',name:'Portal 2'}]},{kind:'text',title:'Genre',text:'Puzzle'}],...extra});await save();
-  const mine=await ana.do('profile');assert.equal(mine.games.length,2);assert.deepEqual(mine.days,{'2026-12-01':90,'2026-12-02':1440});assert.equal(mine.accent,'#ff7b3a');assert.equal(mine.sections[0].games[0].appId,'620');
+  const mine=await ana.do('profile');assert.equal(mine.games.length,2);assert.deepEqual(mine.days,{'2026-11-30':20,'2026-12-01':90,'2026-12-02':1440});assert.equal(mine.accent,'#ff7b3a');assert.equal(mine.sections[0].games[0].appId,'620');
   const seen=await cid.do('profile',{id:ana.id});assert.equal(seen.gamesHidden,true);assert.deepEqual(seen.games,[]);assert.deepEqual(seen.days,{});assert.equal(seen.bio,'Hello');assert.equal(seen.presence,null);
   await ana.do('request',{id:ben.id});await ben.do('accept',{id:ana.id});assert.equal((await ben.do('profile',{id:ana.id})).games.length,2);
   await save({visibility:'private'});assert.equal((await ben.do('profile',{id:ana.id})).gamesHidden,true);
@@ -91,6 +92,9 @@ test('waiting clients wake on events, reload after gaps, and go offline when qui
  for(let i=0;i<150;i++)hub.notify(1,{type:'x'});assert.equal((await hub.wait(1,got)).reset,true);assert.equal((await hub.wait(1,{boot:'old',seq:1})).reset,true);
  assert.equal(hub.beat(1,{game:{name:'G'}}),true);assert.equal(hub.beat(1,{game:{name:'G'}}),false);assert.equal(hub.beat(1,{game:null}),true);
  clock.now+=60000;assert.equal(hub.see(1),null);assert.deepEqual(hub.expired(),[1]);assert.deepEqual(hub.expired(),[]);
+ // The same account on two computers: friends see the game, without flickering.
+ assert.equal(hub.beat(3,{game:{name:'G'}},'pc'),true);for(let i=0;i<3;i++){assert.equal(hub.beat(3,{game:null,away:true},'laptop'),false);assert.equal(hub.beat(3,{game:{name:'G'}},'pc'),false);}
+ assert.equal(hub.leave(3,'laptop'),false);assert.equal(hub.see(3).game.name,'G');assert.equal(hub.leave(3,'pc'),true);assert.equal(hub.see(3),null);
  const last=await hub.wait(2,undefined),held=hub.wait(2,last);hub.close();await held;
 });
 test('over HTTP: live messages, presence for friends only, and clean shutdown',async()=>{

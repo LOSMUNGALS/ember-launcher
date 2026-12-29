@@ -1,4 +1,4 @@
-# Ember 1.0
+# Ember 2.0
 
 For shared accounts on both computers, follow the [free Render + Turso setup](docs/TURSO-SETUP.md). Hosted credentials belong only on the account server. The published 1.0.1 release assets are unchanged.
 

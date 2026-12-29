@@ -1,4 +1,5 @@
 import type { ChatMessage, CurrentGame, GameInvite, PlayedGame, Presence, SocialEvent } from "../src/social-types";
+import { randomUUID } from "node:crypto";
 import { realName } from "./store-items";
 
 interface Cursor { boot: string; seq: number }
@@ -17,6 +18,9 @@ export class SocialClient {
   private abort?: AbortController;
   private stopped = false;
   private sent = "";
+  /** The session being logged out; it must not come back online. */
+  private left?: string;
+  private readonly device = randomUUID();
   constructor(private options: SocialOptions) {}
   async run() {
     const wait = this.options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.()));
@@ -24,12 +28,12 @@ export class SocialClient {
     while (!this.stopped) {
       const identity = this.options.identity();
       if (identity !== this.identity) { this.identity = identity; this.cursor = undefined; }
-      if (!identity) { await wait(1000); continue; }
+      if (!identity || identity === this.left) { await wait(500); continue; }
       const presence = this.options.presence(), abort = new AbortController();
       this.abort = abort;
       this.sent = JSON.stringify(presence);
       try {
-        const answer = await this.options.request("poll", { cursor: this.cursor, ...presence }, { timeout: 45000, signal: abort.signal });
+        const answer = await this.options.request("poll", { cursor: this.cursor, device: this.device, ...presence }, { timeout: 45000, signal: abort.signal });
         if (this.options.identity() !== identity) continue;
         this.cursor = { boot: String(answer.boot), seq: Number(answer.seq) };
         delay = 2000;
@@ -47,8 +51,15 @@ export class SocialClient {
   refresh() { if (this.identity && JSON.stringify(this.options.presence()) !== this.sent) this.abort?.abort(); }
   async stop() {
     this.stopped = true;
+    await this.leave();
+  }
+  /** Friends see the player go offline at once. Call before the session ends; never throws. */
+  async leave() {
+    const identity = this.identity;
+    if (!identity) return;
+    this.left = identity;
     this.abort?.abort();
-    if (this.identity) await this.options.request("poll", { leave: true }, { timeout: 1500 }).catch(() => {});
+    try { await this.options.request("poll", { leave: true, device: this.device }, { timeout: 1500 }); } catch { /* The server notices by itself soon after. */ }
   }
 }
 

@@ -62,5 +62,13 @@ test('upgrading removes catalogs, torrent/host jobs and catalog-only bookmarks l
  assert.equal(purgeLegacyState(data),false);
  const game=(id:string,extra:Partial<Game>)=>({id,name:id,executable:'',args:[],store:'local',platform:'native',seconds:0,description:'',added:'',...extra}) as Game;
  const kept=purgeLegacyLibrary([game('bookmark',{catalogId:'feed-1',saved:true}),game('installed',{catalogId:'feed-2',executable:'C:/g/Game.exe',installed:true}),game('steam',{store:'steam',steamId:'10'})]);
- assert.deepEqual(kept.map(g=>g.id),['installed','steam']);
+ assert.deepEqual(kept.map(g=>g.id),['installed','steam']);assert.equal(kept[0].catalogId,undefined,'No link to a listing that is gone');
+ const used=purgeLegacyLibrary([game('played',{catalogId:'feed-1',seconds:360000,installed:false}),game('favorite',{catalogId:'feed-2',favorite:true,installed:false}),game('sorted',{catalogId:'feed-3',collections:['RPG'],installed:false}),game('saved',{catalogId:'feed-4',saved:true,installed:false})]);
+ assert.deepEqual(used.map(g=>g.id),['played','favorite','sorted'],'Playtime and organization survive the upgrade');assert.deepEqual(purgeLegacyLibrary(used),used);
+});
+test('an installed game keeps the record Uninstall needs',()=>{
+ const data:any=initialState(),job=(id:string,extra:any)=>({id,status:'completed',total:0,destination:'C:/Downloads',package:{id,title:id,transport:'torrent'},...extra});
+ data.downloads=[job('a',{installedGameId:'g1'}),job('b',{}),job('c',{status:'external',installedGameId:'g2'})];
+ assert.equal(purgeLegacyState(data),true);assert.deepEqual(data.downloads.map((j:any)=>[j.id,j.status,j.installedGameId,j.package.transport,j.total]),[['a','completed','g1',undefined,1],['c','completed','g2',undefined,1]]);
+ assert.ok(data.downloads[0].package.authorization.license);assert.equal(purgeLegacyState(data),false);
 });

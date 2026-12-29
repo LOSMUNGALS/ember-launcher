@@ -89,3 +89,16 @@ test("a real title always beats a numbered stand-in", () => {
   assert.equal(playedGames({ ...input, names: { 253230: "A Hat in Time" } })[0].name, "A Hat in Time");
   assert.equal(playedGames({ ...input, names: {} })[0].name, "Steam game 253230");
 });
+
+test("logging out goes offline at once, never throws, and stays offline", async () => {
+  let bodies: any[] = [], ticks = 0;
+  const client: SocialClient = new SocialClient({
+    identity: () => "a", presence: () => ({ game: null, away: false }), onEvent: () => {}, wait: async () => { if (++ticks > 5) void client.stop(); await new Promise((r) => setImmediate(r)); },
+    request: async (_action, body: any, options) => { bodies.push(body); if (body.leave) throw Error("offline"); return new Promise((_, reject) => options!.signal!.addEventListener("abort", () => reject(Error("aborted")))); },
+  });
+  const running = client.run();
+  await new Promise((r) => setImmediate(r));
+  await client.leave(); await running;
+  assert.equal(bodies.filter((b) => !b.leave).length, 1, "No new connection for the account that logged out");
+  assert.ok(bodies[0].device && bodies.every((b) => b.device === bodies[0].device));
+});

@@ -6,7 +6,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {Accounts,ApiError} from './service.mjs';
 import {resendMailer} from './email.mjs';
 import {SocialHub} from './social-hub.mjs';
-import {validPresence} from './social.mjs';
+import {validDevice,validPresence} from './social.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 export async function startService({directory=path.resolve('.account-service'),port=Number(process.env.PORT||4783),host=process.env.HOST||'127.0.0.1',adminEmail=process.env.EMBER_ADMIN_EMAIL||'nicolas2mv@gmail.com',publicUrl=process.env.PUBLIC_URL,sendReset=resendMailer(),accountStore,hub=new SocialHub()}={}){
  await mkdir(directory,{recursive:true});
@@ -20,7 +20,7 @@ export async function startService({directory=path.resolve('.account-service'),p
  const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
  // Tells friends when someone comes online, leaves or changes game.
  const announce=async(id,presence)=>{for(const friend of await accounts.friendIds(id))hub.notify(friend,{type:'presence',id,presence});};
- const sweep=setInterval(()=>{for(const id of hub.expired())void announce(id,null).catch(()=>{});},15000);sweep.unref();
+ const sweep=setInterval(()=>{for(const id of hub.expired())void announce(id,hub.see(id)).catch(()=>{});},15000);sweep.unref();
  const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');
   try{
@@ -75,10 +75,11 @@ export async function startService({directory=path.resolve('.account-service'),p
    else if(req.method==='POST'&&route==='/api/social/poll'){
     // Held open until something happens, so it must stay outside the account queue.
     const user=await accounts.authorize(token);
-    if(body.leave===true){if(hub.leave(user.id))await announce(user.id,null);result={ok:true};}
+    const device=validDevice(body.device);
+    if(body.leave===true){if(hub.leave(user.id,device))await announce(user.id,hub.see(user.id));result={ok:true};}
     else{
      const presence=validPresence(body),gone=new AbortController();res.on('close',()=>gone.abort());
-     if(hub.beat(user.id,presence))await announce(user.id,presence);
+     if(hub.beat(user.id,presence,device))await announce(user.id,hub.see(user.id));
      result=await hub.wait(user.id,body.cursor,gone.signal);if(gone.signal.aborted)return;
      // Access can be revoked while a request is waiting.
      await accounts.authorize(token);

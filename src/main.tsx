@@ -37,7 +37,7 @@ import { steamCoverSources } from "./steam-covers";
 import { UsersPage, FriendsPage, SocialPreferences } from "./SocialPages";
 import { ProfilePage } from "./Profile";
 import { ChatWindow } from "./Chat";
-import { Avatar, profileTheme, useSocial } from "./people";
+import { Avatar, cleanError, profileTheme, useSocial } from "./people";
 import "./ember.css";
 import "./social.css";
 const navigation = [
@@ -228,7 +228,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
           }
         })
         .catch((e) => {
-          if (current) setError(String(e));
+          if (current) setError(cleanError(e));
         });
     return () => {
       current = false;
@@ -702,7 +702,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             </>
           ) : page === "Users" ? <UsersPage state={social} onProfile={openProfile} onChat={openChat} />
           : page === "Friends" ? <FriendsPage state={social} onProfile={openProfile} onChat={openChat} onUsers={() => navigate("Users")} />
-          : page === "Profile" ? <ProfilePage id={profileId} self={profileId === user.id} state={social} ready={state.preferences.socialReady === true} from={profileFrom} onBack={() => navigate(profileFrom)} onTheme={setProfileAccent} onChat={openChat}
+          : page === "Profile" ? <ProfilePage id={profileId} self={profileId === user.id} state={social} ready={snap.socialReady === true} from={profileFrom} onBack={() => navigate(profileFrom)} onTheme={setProfileAccent} onChat={openChat}
               onReady={async () => { await window.ember2.call("socialSettings", { ready: true }); await refresh(); }} onGame={(g) => { if (g.appId) open(gamesByCatalog.get(g.appId)?.id || "steam-" + g.appId); }} />
           : page === "Feedback" ? <Feedback admin={user.role === "admin"} /> : page === "Updates" ? <Updates admin={user.role === "admin"} onRead={readAnnouncements} refreshSignal={updatesVisit} /> : page === "Home" && hearth ? (
             <HearthHome games={games.filter(belongsInLibrary)} catalog={state.catalog} revision={snap.achievementsRevision} recommendations={recommendations} coming={state.charts?.coming?.games.map((m) => state.catalog[m.steamAppId || m.appId] || state.catalog[m.appId] || m) || []}

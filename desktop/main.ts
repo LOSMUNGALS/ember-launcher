@@ -9,7 +9,9 @@ import {AnnouncementRead} from './announcement-read';
 import {downloadedInstallDirectory,uninstallDownloaded} from './download-uninstall';
 import {detectedExecutables,installationRecords,executableStamp} from './detect-install';
 import {communityKey,communityTitle} from '../src/community-title';
-import {purgeLegacyLibrary} from './legacy-cleanup';
+import {renameWithRetry} from './atomic-rename';
+import {guardAgainstLateData} from './crash-guard';
+import {backupBeforeUpgrade,purgeLegacyLibrary} from './legacy-cleanup';
 import { packageMatches } from "../src/package-matching";
 import {
   app,
@@ -77,6 +79,7 @@ if (process.env.EMBER_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.EMBER_DATA_DIR));
 let win: BrowserWindow, downloads: DownloadManager;
 let quitting = false;
+guardAgainstLateData((title, detail) => dialog.showErrorBox(title, detail));
 let closeOverlay = () => {};
 let stopSocial: () => Promise<void> = async () => {};
 let tray: Tray | undefined;
@@ -95,6 +98,7 @@ else
         art = path.join(root, "artwork");
       const library = new LibraryStore(path.join(root, "library.json")),
         state = new StateStore(path.join(root, "ember2.json"));
+      await backupBeforeUpgrade([library.file, state.file]);
       await library.load();
       await state.load();
       if(state.migrated)await state.save();
@@ -569,9 +573,14 @@ else
         });
       });
       let current: CurrentGame | undefined, greeted = "", lobbyAt = 0;
-      const dayFile = path.join(root, "play-days.json"), dayLog = new DayLog(await readFile(dayFile, "utf8").then(JSON.parse, () => ({})));
-      let tickAt = Date.now(), daysSaved = Date.now();
-      const saveDays = async () => { daysSaved = Date.now(); await writeFile(dayFile, JSON.stringify(dayLog.days), { mode: 0o600 }); };
+      const dayFile = path.join(root, "play-days.json"), dayLog = new DayLog(await readFile(dayFile, "utf8").then(JSON.parse).catch(() => ({})));
+      let tickAt = Date.now(), daysSaved = Date.now(), daysQueue: Promise<unknown> = Promise.resolve();
+      const saveDays = () => {
+        daysSaved = Date.now();
+        const job = daysQueue.then(async () => { await writeFile(dayFile + ".tmp", JSON.stringify(dayLog.days), { mode: 0o600 }); await renameWithRetry(dayFile + ".tmp", dayFile); });
+        daysQueue = job.catch(() => {});
+        return job;
+      };
       const hiddenApps = () => new Set(library.data.games.flatMap((g) => (g.hidden && g.steamId ? [g.steamId] : [])));
       const appName = (id: string) => realName(library.data.games.find((g) => g.steamId === id)?.name) || achievements.nameOf(id) || state.data.catalog[id]?.title || store.name(id);
       /** Gives titles to games that ownership data only knows by number. */
@@ -582,16 +591,19 @@ else
         await library.mutate((d) => { for (const g of d.games) if (g.store === "steam" && g.steamId && !realName(g.name)) g.name = store.name(g.steamId) || g.name; });
         changed();
       };
+      // Someone else logging in on this computer has to be asked again.
+      const socialKey = () => accounts.url + ":" + accounts.user?.id;
       const socialSettings = (): SocialSettings => ({
-        ready: state.data.preferences.socialReady === true, shareGame: state.data.preferences.shareGame !== false, notifyMessages: state.data.preferences.notifyMessages !== false,
+        ready: Boolean(accounts.user) && Boolean(state.data.preferences.socialReadyFor?.includes(socialKey())), shareGame: state.data.preferences.shareGame !== false, notifyMessages: state.data.preferences.notifyMessages !== false,
         inviteTips: state.data.preferences.inviteTips !== false, inviteKey: inviteKeys.includes(state.data.preferences.inviteKey || "") ? state.data.preferences.inviteKey! : inviteKeys[0],
       });
-      const socialRequest = (action: string, body: unknown, options?: { timeout?: number; signal?: AbortSignal }) => {
+      const socialRequest = async (action: string, body: unknown, options?: { timeout?: number; signal?: AbortSignal }) => {
         if (!accounts.user) throw Error("Log in to Ember to continue.");
         return accounts.request("social/" + action, body, options);
       };
       let shared = "", sharedAt = 0, sharing: Promise<unknown> | undefined;
       const shareGames = (force = false) => {
+        const identity = accounts.sessionIdentity();
         if (!accounts.user || !socialSettings().ready || (!force && Date.now() - sharedAt < 600000)) return Promise.resolve();
         return (sharing ??= (async () => {
           sharedAt = Date.now();
@@ -607,8 +619,8 @@ else
             library: library.data.games.map((g) => ({ appId: g.store === "steam" ? g.steamId : undefined, name: g.name, hidden: g.hidden, minutes: g.store === "steam" ? g.steam?.playtimeMinutes ?? 0 : g.seconds / 60, last: g.store === "steam" ? g.steam?.lastPlayed : g.lastPlayed ? Math.round(Date.parse(g.lastPlayed) / 1000) : undefined })),
             playtimes, achievements: achievements.overview().games, hidden: hiddenApps(), names: Object.fromEntries(Object.keys(playtimes).map((id) => [id, (appName(id) !== store.name(id) || store.isGame(id) ? appName(id) : "") || ""])),
           });
-          const days = dayLog.minutes(), next = accounts.sessionIdentity() + JSON.stringify([games, days]);
-          if (next !== shared) { await socialRequest("stats", { games, days }); shared = next; }
+          const days = dayLog.minutes(), next = identity + JSON.stringify([games, days]);
+          if (next !== shared && identity === accounts.sessionIdentity()) { await socialRequest("stats", { games, days }); shared = next; }
         })().finally(() => { sharing = undefined; }));
       };
       const socialEvent = (event: SocialEvent) => {
@@ -900,7 +912,7 @@ else
         if(type==='accountLogin'){const status=await accounts.login(p);await downloads.resumeRecovered();return status;}
         if(type==='accountRegister') return accounts.request('register',p);
         if(type==='accountForgotPassword') return accounts.request('forgot-password',p);
-        if(type==='accountLogout') return accounts.logout();
+        if(type==='accountLogout'){await social.leave();return accounts.logout();}
         if(type==='accountConfigure') return accounts.configure(String(p.url));
         // These work on the login screen too, so Ember can start in Hearth mode.
         if(type==='hearthMode'){
@@ -927,7 +939,8 @@ else
           return socialRequest(p.action,p.body||{});
         }
         if(type==='socialSettings'){
-          for(const [key,saved] of [['ready','socialReady'],['shareGame','shareGame'],['notifyMessages','notifyMessages'],['inviteTips','inviteTips']] as const)
+          if(p.ready!==undefined){if(p.ready!==true||!accounts.user)throw Error('Invalid social setting.');state.data.preferences.socialReadyFor=[...new Set([...(state.data.preferences.socialReadyFor||[]),socialKey()])].slice(-20);}
+          for(const [key,saved] of [['shareGame','shareGame'],['notifyMessages','notifyMessages'],['inviteTips','inviteTips']] as const)
             if(p[key]!==undefined){if(typeof p[key]!=='boolean')throw Error('Invalid social setting.');state.data.preferences[saved]=p[key];}
           if(p.inviteKey!==undefined){if(!inviteKeys.includes(p.inviteKey))throw Error('Choose a listed shortcut.');state.data.preferences.inviteKey=p.inviteKey;}
           if(Object.keys(p).length){await state.save();void watchGame().catch(()=>{});}
@@ -1060,6 +1073,7 @@ else
             return {
               state: {...state.data, sources:p.sourcesRevision===sourcesRevision ? undefined : state.data.sources},
               sourcesRevision,
+              socialReady: socialSettings().ready,
               games: library.data.games.filter(g => isPlayableEntry(g) && !g.unavailable),
               platform: process.platform,
               running: [...running.keys()],

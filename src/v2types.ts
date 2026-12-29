@@ -39,8 +39,8 @@ export interface Preferences {
   uiZoom?:number;notifyDownloads?:boolean;notifyErrors?:boolean;announcementBadge?:boolean;reduceMotion?:boolean;highContrast?:boolean;
   resumeDownloads?: boolean;
   hearthOnStart?: boolean;
-  /** Set once the player has seen what a profile shows and chosen who can see it. */
-  socialReady?: boolean;
+  /** Accounts that have chosen who can see their games. Nothing is shared for any other. */
+  socialReadyFor?: string[];
   shareGame?: boolean;
   notifyMessages?: boolean;
   inviteTips?: boolean;
@@ -151,6 +151,8 @@ export interface V2State {
   visits: number;
 }
 export interface V2Snapshot extends Partial<import("./hearth-types").HearthState> {
+  /** The signed-in account has chosen who can see its games. */
+  socialReady?: boolean;
   launcherUpdate?:import('./launcher-update-types').LauncherUpdateState;
   sourcesRevision?: string;
   achievementsRevision?: number;

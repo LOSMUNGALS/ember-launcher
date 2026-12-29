@@ -69,6 +69,10 @@ try{
   await theo.page.getByLabel("View sam_plays's profile").click();await until(async()=>await theo.page.locator('.flames li').count()===4,'Everflames');await until(async()=>await theo.page.locator('.flames li img').count()===3,'covers');const sizes=await theo.page.locator('.flames button > span').evaluateAll(all=>all.map(e=>{const r=e.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height);}));assert.equal(new Set(sizes).size,1,'Covers are not the same size: '+sizes);await theo.page.locator('.flames').scrollIntoViewIfNeeded();assert.equal((await theo.page.locator('.flame-count').innerText()).trim(),'4');await theo.shot('profile-everflames');await theo.nav('Users');
   await maya.page.getByRole('button',{name:'Your profile'}).click();await maya.page.getByLabel('Who can see your games and playtime').selectOption('private');await until(async()=>(await theo.act('profile',{id:ids.maya})).gamesHidden,'made private');
   await theo.page.getByLabel("View maya's profile").click();await theo.page.getByText('keeps their games and playtime private').waitFor();
+  // Someone else signing in on the same computer is asked again, and shares nothing until then.
+  await maya.page.getByRole('button',{name:'Log out'}).click();await maya.page.locator('.account-card').waitFor();await until(async()=>(await theo.act('users',{query:'maya'})).users.length===1,'still listed');
+  await maya.page.evaluate(password=>window.ember2.call('accountLogin',{identifier:'test@example.com',password}),PASSWORD);await maya.page.locator('.v2-app').waitFor();await maya.page.getByRole('button',{name:'Your profile'}).click();await maya.page.getByText('Who can see your games?').waitFor();await maya.page.waitForTimeout(700);
+  const boss=(await theo.act('users',{query:'LOSM'})).users[0],hidden=await theo.act('profile',{id:boss.id});assert.equal(hidden.gamesHidden,true);assert.equal(hidden.games.length,0);
   console.log('PASS: profiles share only what was chosen; picture, banner, color, sections and privacy work for both players.');
  }
  if(wants('friends')){
@@ -97,6 +101,12 @@ try{
   assert.equal(await theo.page.evaluate(()=>navigator.mediaDevices.getUserMedia({video:true}).then(()=>'allowed',e=>e.name)),'NotAllowedError','Only the microphone is available');
   await maya.shot('chat');await mc.locator('.mine').first().hover();await mc.locator('.mine').first().getByRole('button',{name:'Delete message'}).click();await until(async()=>await tc.getByText('up for a run?').count()===0,'deleted for both');
   await box.fill('draft');await mc.getByRole('button',{name:'Hide chats'}).click();await maya.page.locator('.person-row').getByRole('button',{name:'Chat'}).click();assert.equal(await box.inputValue(),'draft');
+  // Data on a connection that was just closed makes Node throw. That must not look like a crash; real errors still must.
+  const shown=await maya.app.evaluate(async({dialog})=>{const net=process.getBuiltinModule('net'),boxes=[],raised=[],original=dialog.showErrorBox;dialog.showErrorBox=(_t,d)=>boxes.push(d);const watch=e=>raised.push(e.code||e.message);process.prependListener('uncaughtException',watch);
+   const server=net.createServer(c=>{c.on('error',()=>{});setTimeout(()=>c.write('x'.repeat(382)),60);}).listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const socket=net.connect(server.address().port,'127.0.0.1');socket.on('error',()=>{});await new Promise(r=>socket.once('connect',r));socket.resume();
+   Object.defineProperty(socket,'destroyed',{get:()=>true,configurable:true});await new Promise(r=>setTimeout(r,300));const quiet=boxes.length;setTimeout(()=>{throw Error('a real problem');});await new Promise(r=>setTimeout(r,100));
+   delete socket.destroyed;socket.destroy();server.close();process.off('uncaughtException',watch);dialog.showErrorBox=original;return {quiet,raised,boxes};});
+  assert.equal(shown.raised[0],'ERR_OUT_OF_RANGE');assert.equal(shown.quiet,0);assert.match(shown.boxes[0],/a real problem/);assert.equal(shown.boxes.length,1);
   console.log('PASS: live text, typing, emoticons, pictures, files, voice messages, unread counts, deletion and drafts work.');
  }
  if(wants('invite')){
@@ -123,7 +133,11 @@ try{
   const go=async name=>{await page.keyboard.press('m');await page.locator('dialog[aria-label="Menu"][open]').waitFor();await page.waitForTimeout(150);for(let i=0;i<20&&!(await focused()).startsWith(name);i++){await page.keyboard.press('ArrowDown');await page.waitForTimeout(40);}assert.match(await focused(),new RegExp('^'+name));await page.keyboard.press('Enter');};
   await go('Friends');await page.getByRole('button',{name:'Chat'}).waitFor();await theo.shot('hearth-friends');for(let i=0;i<8&&await focused()!=='Chat';i++){await page.keyboard.press(i%2?'ArrowRight':'ArrowDown');await page.waitForTimeout(120);}assert.equal(await focused(),'Chat');
   await page.keyboard.press('Enter');await page.locator('dialog.chat-window[open]').waitFor();await page.getByText('This is the start').waitFor();await theo.shot('hearth-chat');await page.keyboard.press('Escape');await until(async()=>await page.locator('dialog.chat-window').count()===0,'B closes chat');
-  await go('Profile');await page.locator('.profile-head').waitFor();await theo.shot('hearth-profile');console.log('PASS: friends, chat and profiles are reachable in Hearth mode.');
+  await go('Profile');await page.locator('.profile-head').waitFor();await theo.shot('hearth-profile');
+  // A file that is too big says so instead of silently doing nothing.
+  await theo.app.evaluate(({ipcMain})=>{const original=ipcMain._invokeHandlers.get('ember2');ipcMain._invokeHandlers.set('ember2',(event,action,p)=>action==='hearthImage'?Promise.reject(Error('Use files up to 10 MB each.')):original(event,action,p));});
+  await page.keyboard.press('Enter');const pick=page.getByLabel('Choose profile picture');await pick.waitFor();for(let i=0;i<12&&!/Choose (profile picture|banner)/.test(await focused());i++){await page.keyboard.press('ArrowDown');await page.waitForTimeout(90);}assert.match(await focused(),/Choose (profile picture|banner)/);await page.keyboard.press('Enter');await page.getByText('Use files up to 10 MB each.').waitFor();
+  console.log('PASS: friends, chat and profiles are reachable in Hearth mode, and problems with files are shown.');
  }
  if(wants('old')){
   // An account service that hasn't been updated yet: say so, and keep everything else working.

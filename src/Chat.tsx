@@ -17,7 +17,7 @@ const dayName = (ms: number) => {
 };
 const bytes = (data: string) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 /** Unsent text survives switching between chats. */
-const drafts = new Map<number, string>();
+const drafts = new Map<string, string>();
 
 function Picture({ id, meta }: { id: number; meta: FileMeta }) {
   const [source, setSource] = useState(""), [error, setError] = useState("");
@@ -113,7 +113,7 @@ function Recorder({ onSend, onCancel }: { onSend: (blob: Blob, seconds: number) 
   );
 }
 function Conversation({ friend, me, typing, onRead }: { friend: Friend; me: number; typing: boolean; onRead: (id: number) => void }) {
-  const [messages, setMessages] = useState<ChatMessage[]>(), [more, setMore] = useState(false), [error, setError] = useState(""), [text, setText] = useState(drafts.get(friend.id) || "");
+  const [messages, setMessages] = useState<ChatMessage[]>(), [more, setMore] = useState(false), [error, setError] = useState(""), [text, setText] = useState(drafts.get(me + ":" + friend.id) || "");
   const [picker, setPicker] = useState(false), [recording, setRecording] = useState(false), [sending, setSending] = useState("");
   const list = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null), stick = useRef(true), older = useRef<number | undefined>(undefined), typed = useRef(0), live = useRef(true), read = useRef(0);
   const merge = (next: ChatMessage[]) => setMessages((old) => [...new Map([...(old || []), ...next].map((m) => [m.id, m])).values()].sort((a, b) => a.id - b.id));
@@ -135,7 +135,7 @@ function Conversation({ friend, me, typing, onRead }: { friend: Friend; me: numb
     });
     return () => { live.current = false; off(); };
   }, [friend.id]);
-  useEffect(() => { drafts.set(friend.id, text); }, [text]);
+  useEffect(() => { drafts.set(me + ":" + friend.id, text); }, [text]);
   const newest = messages?.filter((m) => m.sender === friend.id).at(-1)?.id || 0;
   useEffect(() => {
     const mark = () => {
