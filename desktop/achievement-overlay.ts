@@ -7,6 +7,8 @@ export interface PopupCard {
   heading: string;
   title: string;
   subtitle: string;
+  /** Takes the place of the name once that has been read. */
+  description?: string;
   percent?: string;
   tier: string;
   tierLabel: string;
@@ -28,8 +30,18 @@ export function popupCard(event: AchievementEvent, art?: string): PopupCard {
   return {
     kind: "achievement", heading: isRare(item.percent) ? "Rare achievement unlocked" : "Achievement unlocked",
     title: item.name, subtitle: event.game, percent: item.percent === undefined ? undefined : percentText(item.percent),
-    tier: tier.key, tierLabel: tier.label, icon: item.icon,
+    description: item.description?.trim() || undefined, tier: tier.key, tierLabel: tier.label, icon: item.icon,
   };
+}
+/** How long the name and then the description stay up, in milliseconds. */
+export function popupTiming(card: PopupCard, waiting: number) {
+  // Many at once (a game that reports on exit) get a quicker turn each.
+  const quick = waiting >= 3, length = card.description?.length || 0;
+  if (!length) return { hold: card.kind === "everflame" ? 8200 : quick ? 2600 : 4600, describe: 0 };
+  // Longer descriptions stay up longer so there is time to read them.
+  return quick
+    ? { hold: 1600, describe: Math.min(4500, Math.max(2000, length * 30)) }
+    : { hold: 2600, describe: Math.min(9000, Math.max(3600, length * 55)) };
 }
 const WIDTH = 1040, HEIGHT = 520;
 /** Shows pop-ups strictly one after another in a click-through window over the game. */
@@ -58,9 +70,7 @@ export class AchievementOverlay {
       while (this.queue.length) {
         const card = this.queue.shift()!;
         const window = await this.open();
-        // Many at once (a game that reports on exit) get a quicker turn each.
-        const hold = card.kind === "everflame" ? 8200 : this.queue.length >= 3 ? 2600 : 4600;
-        await this.present(window, card, hold);
+        await this.present(window, card, popupTiming(card, this.queue.length));
       }
     } catch (error) {
       console.error("Achievement pop-up failed:", error);
@@ -72,7 +82,7 @@ export class AchievementOverlay {
       if (this.queue.length) void this.play();
     }
   }
-  private present(window: BrowserWindow, card: PopupCard, hold: number) {
+  private present(window: BrowserWindow, card: PopupCard, timing: ReturnType<typeof popupTiming>) {
     return new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);
@@ -82,7 +92,7 @@ export class AchievementOverlay {
         resolve();
       };
       const done = (event: IpcMainEvent) => { if (!window.isDestroyed() && event.sender === window.webContents) finish(); };
-      const timer = setTimeout(finish, hold + 6000);
+      const timer = setTimeout(finish, timing.hold + timing.describe + 6000);
       ipcMain.on("ember-overlay-done", done);
       window.on("closed", finish);
       const { sound, position, reduceMotion } = this.settings();
@@ -91,7 +101,7 @@ export class AchievementOverlay {
       this.lift(window);
       // Games that go fullscreen put themselves first; stay above them while showing.
       const raise = setInterval(() => { if (!window.isDestroyed()) { window.setAlwaysOnTop(true, "screen-saver"); window.moveTop(); } }, 400);
-      window.webContents.send("ember-overlay-show", { ...card, hold, sound: sound && !card.quiet, position, reduceMotion });
+      window.webContents.send("ember-overlay-show", { ...card, ...timing, sound: sound && !card.quiet, position, reduceMotion });
     });
   }
   /**

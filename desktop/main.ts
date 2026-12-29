@@ -1173,7 +1173,7 @@ else
             if (p.kind !== "everflame" && percent === undefined) throw Error("Unknown pop-up.");
             showAchievements([percent === undefined
               ? { kind: "everflame", appId: id, game: name, total: game?.total || 51, rarest: game?.rarest }
-              : { kind: "achievement", appId: id, game: name, item: { id: "preview", name: difficulty(percent).label + " achievement", description: "", percent } }]);
+              : { kind: "achievement", appId: id, game: name, item: { id: "preview", name: difficulty(percent).label + " achievement", description: "What you did to earn it shows here.", percent } }]);
             return;
           }
           case "rankings": {

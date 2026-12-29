@@ -39,19 +39,29 @@ try{
  assert.deepEqual(traits,{top:true,focused:false,focusable:false,count:2});
  const seen=[],started=Date.now();let shots=0;
  while(!overlay.isClosed()&&Date.now()-started<60000){
-  const state=await overlay.evaluate(()=>({hidden:document.getElementById('stage').hidden,kind:document.getElementById('stage').dataset.kind,text:document.getElementById('title').textContent,toasts:document.querySelectorAll('#toast').length})).catch(()=>null);
+  const state=await overlay.evaluate(()=>({hidden:document.getElementById('stage').hidden,kind:document.getElementById('stage').dataset.kind,text:document.getElementById('title').textContent,toasts:document.querySelectorAll('#toast').length,description:document.getElementById('description').textContent,name:+getComputedStyle(document.getElementById('names')).opacity,detail:+getComputedStyle(document.getElementById('description')).opacity,width:document.getElementById('capsule').offsetWidth})).catch(()=>null);
   if(!state)break;assert.equal(state.toasts,1);
   if(!state.hidden){
    const key=state.kind+':'+state.text;if(seen.at(-1)?.key!==key){seen.push({key,at:Date.now()});shots=0;}
-   const age=Date.now()-seen.at(-1).at,marks=state.kind==='everflame'?[500,1000,1500,2100,2700,3600,6000]:[150,450,800,1800];
+   // The name comes first and fades out completely before the description fades in.
+   const entry=seen.at(-1);entry.description=state.description;entry.widths=(entry.widths||new Set()).add(state.width);
+   assert.ok(state.name===0||state.detail===0,'The name and description must not overlap');
+   if(!entry.named&&state.name===1&&Date.now()-entry.at>1500)entry.named=Date.now();
+   if(state.detail===1)entry.described??=Date.now();
+   const age=Date.now()-seen.at(-1).at,marks=state.kind==='everflame'?[500,1000,1500,2100,2700,3600,6000]:[150,450,800,1800,3900,5200];
    if(shots<marks.length&&age>=marks[shots]){const file=path.join(out,`popup-${seen.length}-${marks[shots]}.png`);shots++;await overlay.screenshot({path:file,omitBackground:true}).catch(()=>{});}
   }
   await new Promise(r=>setTimeout(r,25));
  }
  const names=list.slice(-3).map(a=>'achievement:'+a.localized_name);
  assert.deepEqual(seen.map(s=>s.key),[...names,'everflame:Balatro']);
+ for(const [i,entry] of seen.entries()){
+  assert.equal(entry.widths.size,1,'The pop-up must keep its size');
+  if(entry.key.startsWith('everflame'))assert.ok(!entry.described&&!entry.description);
+  else{assert.equal(entry.description,list.at(i-3).localized_desc);assert.ok(entry.named&&entry.described>entry.named,'The description follows the name');}
+ }
  await page.waitForTimeout(500);assert.equal(app.windows().length,1,'The overlay closes when the queue is empty');
- console.log('PASS: three simultaneous unlocks and the Everflame appeared one at a time, in order, without taking focus:',seen.map(s=>s.key).join(' → '));
+ console.log('PASS: three simultaneous unlocks and the Everflame appeared one at a time, in order, name then description, without taking focus:',seen.map(s=>s.key).join(' → '));
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].restore());
  await page.getByRole('button',{name:/Balatro/}).filter({hasText:'Everflame'}).first().click();
  await page.getByText('Earned',{exact:false}).first().waitFor();await page.waitForTimeout(1500);await page.screenshot({path:path.join(out,'game.png')});
