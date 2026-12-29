@@ -1,0 +1,9 @@
+<!-- Ember's logo: the Everflame. public/launcher.png, public/launcher-source.png and build/icon.ico are drawn from it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="2 2.5 60 60">
+  <defs>
+    <linearGradient id="outer" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset=".5" stop-color="#ff7b3a"/><stop offset="1" stop-color="#d9361c"/></linearGradient>
+    <linearGradient id="inner" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#ffd06b"/></linearGradient>
+  </defs>
+  <path fill="url(#outer)" d="M34 3c2 11 16 18 16 34 0 13-8 23-18 23S14 51 14 39c0-9 5-14 7-21 4 3 5 7 5 11 5-6 8-15 8-26Z"/>
+  <path fill="url(#inner)" d="M33 31c1 7 8 10 8 18 0 6-4 10-9 10s-9-4-9-10c0-7 8-10 10-18Z"/>
+</svg>
