@@ -4,6 +4,8 @@ import {reviewSummary,reviewUrl} from './reviews';
 
 import {matchSteamTitle} from './title-match';
 import {steamPortrait} from './store-assets';
+import {searchSteamApi,steamApiDetail} from './steam-api';
+import {matchesSearch} from '../src/library-search';
 import { jsonHttps, requestHttps } from "./http";
 import { plainText } from "./steam-dashboard";
 import type { CatalogGame, Preferences } from "../src/v2types";
@@ -192,13 +194,18 @@ export class CatalogService {
       const [raw, reviews, assets] = await Promise.all([
         this.readJson(
           `https://store.steampowered.com/api/appdetails?appids=${id}&cc=${region}&l=english`,
-        ),
+        ).catch(async (refused) => {
+          // The store website turned Ember away; Valve's API has the same page.
+          const game = await steamApiDetail((address) => this.readJson(address), region, id).catch(() => undefined);
+          if (!game) throw refused;
+          return { fromApi: game };
+        }),
         this.readJson(
           reviewUrl(id),
         ).catch(() => null),
         this.readJson('https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json='+encodeURIComponent(JSON.stringify({ids:[{appid:Number(id)}],context:{language:'english',country_code:region},data_request:{include_assets:true}}))).catch(()=>null),
       ]);
-      const game = parseCatalog(id, raw, reviews);
+      const game: CatalogGame = raw?.fromApi ? { ...raw.fromApi, reviews: reviewSummary(reviews) || raw.fromApi.reviews } : parseCatalog(id, raw, reviews);
       game.reviewsChecked=new Date().toISOString();game.reviewsSource=game.reviews?'Steam':old?.reviewsSource;game.reviewsUpdated=game.reviews?game.reviewsChecked:old?.reviewsUpdated;game.reviews??=old?.reviews;
       game.portrait=steamPortrait(id,assets);game.artworkVersion=1;game.discoveryList=old?.discoveryList;
       this.store.data.catalog[id] = game;
@@ -234,6 +241,22 @@ export class CatalogService {
       for(let i=page*24;i<Math.min(rows.length,(page+1)*24);i+=4)games.push(...await Promise.all(rows.slice(i,Math.min(i+4,(page+1)*24)).map(g=>this.chartDetail(g.appId))));
       const chart=this.charts.current('coming');
       await this.store.save();return {games:games.filter(g=>g.comingSoon),page,hasMore:(page+1)*24<rows.length,source:chart.source+' · '+new Date(chart.updated).toLocaleString()+(chart.error?' · cached list':''),total:rows.length};
+    }
+    // Steam pads its lists with games that don't match. Those stay hidden, so once
+    // a page holds nothing related there is no point in loading the next one.
+    const related = (list: CatalogGame[]) => !term.trim() || list.some((game) => matchesSearch(term, game.title));
+    // Valve's API gives a whole page of results at once. The store website below
+    // stays as the backup for when it doesn't answer.
+    if (kind === "all" && !preferences.catalogUrl) {
+      const found = await searchSteamApi((address) => this.readJson(address), preferences.region, term, page).catch(() => undefined);
+      if (found && (found.games.length || found.total === 0)) {
+        const games = found.games.map((game) => {
+          const old = this.store.data.catalog[game.appId];
+          return (this.store.data.catalog[game.appId] = { ...old, ...game, description: game.description || old?.description || "", trailers: game.trailers?.length ? game.trailers : old?.trailers, genres: game.genres.length ? game.genres : old?.genres || [] });
+        });
+        await this.store.save();
+        return { games: games.filter((game) => quality(game, preferences)), total: found.total, page, hasMore: related(games) && (found.total === undefined ? games.length >= 24 : (page + 1) * 24 < found.total), source: "Steam store" };
+      }
     }
     // Optional permitted index accepts the same paging request and returns App IDs,
     // never scripts or download URLs. Full metadata is still verified with Valve.
@@ -289,9 +312,9 @@ export class CatalogService {
         ? response.total_count
         : undefined,
       page,
-      hasMore: Number.isFinite(response.total_count)
+      hasMore: related(games) && (Number.isFinite(response.total_count)
         ? (page + 1) * 24 < response.total_count
-        : unique.length >= 24,
+        : unique.length >= 24),
       source: preferences.catalogUrl
         ? "Configured catalog index"
         : kind==='coming' ? 'Steam · most wishlisted (SteamDB blocked)' : "Steam public store search",

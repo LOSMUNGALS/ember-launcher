@@ -36,6 +36,8 @@ const WIDTH = 1040, HEIGHT = 520;
 export class AchievementOverlay {
   private queue: PopupCard[] = [];
   private window?: BrowserWindow;
+  /** Invisible, see lift(). */
+  private lifter?: BrowserWindow;
   private playing = false;
   constructor(private directory: string, private settings: () => AchievementSettings & { reduceMotion: boolean }) {}
 
@@ -48,6 +50,7 @@ export class AchievementOverlay {
     this.queue = [];
     if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.window = undefined;
+    this.drop();
   }
   private async play() {
     this.playing = true;
@@ -65,6 +68,7 @@ export class AchievementOverlay {
       this.playing = false;
       if (this.window && !this.window.isDestroyed()) this.window.destroy();
       this.window = undefined;
+      this.drop();
       if (this.queue.length) void this.play();
     }
   }
@@ -72,6 +76,7 @@ export class AchievementOverlay {
     return new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);
+        clearInterval(raise);
         ipcMain.off("ember-overlay-done", done);
         window.off("closed", finish);
         resolve();
@@ -83,8 +88,35 @@ export class AchievementOverlay {
       const { sound, position, reduceMotion } = this.settings();
       this.place(window);
       window.showInactive();
+      this.lift(window);
+      // Games that go fullscreen put themselves first; stay above them while showing.
+      const raise = setInterval(() => { if (!window.isDestroyed()) { window.setAlwaysOnTop(true, "screen-saver"); window.moveTop(); } }, 400);
       window.webContents.send("ember-overlay-show", { ...card, hold, sound: sound && !card.quiet, position, reduceMotion });
     });
+  }
+  /**
+   * While a game owns the whole screen, Windows leaves out windows that let the
+   * mouse through, like the pop-up. One ordinary window on top makes it draw them
+   * all, so a fully transparent one sits just past the corner of the screen.
+   */
+  private lift(window: BrowserWindow) {
+    if (process.platform !== "win32") return;
+    const area = screen.getDisplayMatching(window.getBounds()).bounds;
+    if (!this.lifter || this.lifter.isDestroyed()) {
+      this.lifter = new BrowserWindow({
+        width: 2, height: 2, minWidth: 1, minHeight: 1, show: false, frame: false, transparent: true, backgroundColor: "#00000000", resizable: false, movable: false,
+        focusable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, title: "Ember achievement", webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true },
+      });
+      this.lifter.setAlwaysOnTop(true, "screen-saver");
+      void this.lifter.loadURL("about:blank").catch(() => {});
+    }
+    this.lifter.setBounds({ x: area.x, y: area.y + area.height - 2, width: 2, height: 2 });
+    this.lifter.showInactive();
+    window.moveTop();
+  }
+  private drop() {
+    if (this.lifter && !this.lifter.isDestroyed()) this.lifter.destroy();
+    this.lifter = undefined;
   }
   private place(window: BrowserWindow) {
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds;
