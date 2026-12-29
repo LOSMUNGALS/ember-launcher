@@ -14,6 +14,7 @@ await build({
   define: { __EMBER_ACCOUNT_URL__: JSON.stringify(process.env.EMBER_ACCOUNT_URL || 'https://ember-accounts.onrender.com') },
 });
 await copyFile("desktop/preload.cjs", "dist/preload.cjs");
+for (const file of ["overlay.html", "overlay.css", "overlay.js", "overlay-preload.cjs"]) await copyFile("desktop/overlay/" + file, "dist/" + file);
 // Older builds copied third-party catalogs here; make sure none can be packaged.
 await rm('dist/catalogs', {recursive:true, force:true});
 

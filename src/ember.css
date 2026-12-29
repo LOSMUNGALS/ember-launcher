@@ -327,7 +327,7 @@ kbd { font: 11px/1 var(--font); color: var(--text-3); border: 1px solid var(--li
 
 /* Game page */
 .detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 36px; align-items: start; }
-.detail-main { display: grid; gap: 32px; min-width: 0; }
+.detail-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; min-width: 0; }
 .detail-main > section > h2, .v2-about h2, .about h2 { margin-bottom: 10px; }
 .v2-about p, .about p { color: #ddd5ce; font-size: 14.5px; line-height: 1.65; max-width: 72ch; white-space: pre-line; }
 .v2-about small, .description-source { display: block; margin-top: 10px; }
@@ -373,31 +373,70 @@ kbd { font: 11px/1 var(--font); color: var(--text-3); border: 1px solid var(--li
 html:has(.screenshot-viewer[open]), html:has(.download-picker[open]) { overflow: hidden; }
 .game-trailer { width: 100%; max-height: 520px; border-radius: var(--radius-l); background: #000; display: block; }
 
-/* Steam progress, achievements, about */
-.panel, .steam-details { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface-1); display: grid; gap: 14px; }
-.steam-details .section-heading { margin: 0; }
-.steam-details .section-heading strong { font-size: 13px; color: var(--text-2); font-weight: 500; }
-.steam-details progress { height: 6px; }
-.achievement-filter { display: flex; align-items: center; gap: 10px; }
-.achievement-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
-.achievement { display: flex; gap: 12px; padding: 10px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line); }
-.achievement p { margin: 3px 0; font-size: 12.5px; color: var(--text-2); }
-.achievement small { color: var(--text-3); }
-.achievement.locked .achievement-icon { filter: grayscale(1); opacity: 0.55; }
-.achievement-icon { width: 46px; height: 46px; object-fit: cover; border-radius: var(--radius-s); flex: none; }
-.achievement-icon.fallback { display: grid; place-items: center; background: var(--surface-4); color: var(--text-3); }
-.dashboard-overview { display: grid; gap: 16px; }
-.dashboard-overview .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface-1); }
-.dashboard-overview .stats > div { display: grid; gap: 2px; padding: 14px 18px; border-right: 1px solid var(--line); }
-.dashboard-overview .stats > div:last-child { border-right: 0; }
-.dashboard-overview .stats strong { font: 600 20px/1.2 var(--font-display); }
-.stat-label { color: var(--text-3); font-size: 12px; }
-.dashboard-overview .stats small { color: var(--text-3); }
-.recent-achievements { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
-.recent-achievements button { justify-content: flex-start; gap: 12px; min-height: 0; padding: 8px; text-align: left; background: var(--surface-1); }
-.recent-achievements span { min-width: 0; display: grid; }
-.recent-achievements strong, .recent-achievements small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-achievements small { color: var(--text-3); }
+/* Achievements. Difficulty colours follow flame temperature, as in the pop-ups. */
+.tier-easy { --tier: #ffb866; }
+.tier-medium { --tier: #ff8b4d; }
+.tier-hard { --tier: #ff6b62; }
+.tier-veryhard { --tier: #b793ff; }
+.tier-brutal { --tier: #63b6ff; }
+.tier-unrated { --tier: var(--text-3); }
+.tier { color: var(--tier); font-size: 12.5px; font-weight: 600; }
+.achievement-panel { display: grid; gap: 14px; min-width: 0; }
+.achievement-panel > .section-heading { margin: 0; }
+.achievement-list, .achievement-games { list-style: none; margin: 0; padding: 0; display: grid; }
+.achievement-list { border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface-1); overflow: hidden; }
+.achievement-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) 132px; gap: 14px; align-items: center; padding: 12px 16px; }
+.achievement-row + .achievement-row { border-top: 1px solid var(--line); }
+.achievement-row:not(.unlocked) .achievement-text > strong { color: var(--text-2); }
+.achievement-icon { width: 52px; height: 52px; object-fit: cover; border-radius: var(--radius-s); flex: none; }
+.achievement-icon.is-locked { opacity: 0.7; }
+.achievement-icon.fallback { display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); }
+.achievement-text { min-width: 0; display: grid; gap: 2px; justify-items: start; }
+.achievement-text > strong { font-weight: 600; overflow-wrap: anywhere; }
+.achievement-text p { color: var(--text-2); font-size: 13px; }
+.achievement-text small { color: var(--ok); }
+.achievement-text .reveal { min-height: 24px; padding: 0 8px 0 6px; margin: 2px 0 0 -6px; color: var(--accent); }
+.secret-mark { margin-left: 8px; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+.achievement-share { display: grid; gap: 4px; justify-items: end; text-align: right; font-size: 12.5px; color: var(--text-2); }
+.achievement-share b { color: var(--text); font-variant-numeric: tabular-nums; }
+.share-bar { display: block; width: 100%; height: 4px; border-radius: 2px; background: var(--surface-4); overflow: hidden; }
+.share-bar i { display: block; height: 100%; border-radius: 2px; background: var(--tier, var(--accent)); }
+.everflame-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: var(--radius-l); background: var(--surface-1); }
+.everflame-row p { color: var(--text-2); font-size: 13px; }
+.everflame-row strong { font: 650 16px/1.3 var(--font-display); }
+.everflame-emblem { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; color: var(--text-3); background: var(--surface-3); }
+.everflame-row.earned { border-color: #ff7b3a66; background: linear-gradient(90deg, #ff7b3a2b, transparent 60%), var(--surface-1); }
+.earned .everflame-emblem { color: #fff3df; background: radial-gradient(circle at 50% 30%, #ffc36b, #ff7b3a 55%, #b8301a); box-shadow: 0 0 22px #ff7b3a66; }
+.achievements-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.rarest-stat { flex-basis: 220px !important; min-width: 0; }
+.rarest-stat small { display: block; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-unlocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; }
+.recent-unlocks button { justify-content: flex-start; gap: 12px; padding: 10px; text-align: left; line-height: 1.4; background: var(--surface-1); border-color: var(--line); border-radius: var(--radius); }
+.recent-unlocks button > span:last-child { display: grid; min-width: 0; }
+.recent-unlocks strong, .recent-unlocks small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-unlocks small { color: var(--text-3); font-weight: 400; }
+.achievement-toolbar { margin-bottom: 12px; }
+.achievement-games { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 4px 20px; }
+.achievement-games button { width: 100%; justify-content: flex-start; gap: 14px; padding: 8px; text-align: left; background: transparent; border-color: transparent; border-radius: var(--radius); }
+.achievement-games button:hover { background: #ffffff0a; border-color: transparent; }
+.achievement-cover { position: relative; flex: none; width: 40px; aspect-ratio: 2 / 3; border-radius: 4px; overflow: hidden; background: var(--surface-3); }
+.achievement-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.achievement-cover .cover-fallback { font-size: 0; padding: 0; }
+.achievement-game-text { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.achievement-game-text strong { font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.achievement-game-text small { color: var(--text-3); font-weight: 400; }
+.achievement-percent { min-width: 44px; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.everflame-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-weight: 600; font-size: 12.5px; }
+.achievement-game-heading { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.achievement-game-heading .achievement-cover { width: 62px; border-radius: var(--radius-s); }
+.achievement-game-heading .link { margin: 0 0 4px -8px; }
+.popup-position { max-width: 240px; }
+@media (max-width: 760px) {
+  .achievement-row { grid-template-columns: 52px minmax(0, 1fr); }
+  .achievement-row .achievement-share { grid-column: 2; justify-items: start; text-align: left; }
+  .achievement-games { grid-template-columns: minmax(0, 1fr); }
+}
+.about p { white-space: pre-line; }
 .deck-badge { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 4px; background: var(--surface-3); font-size: 11.5px; color: var(--text-2); }
 .deck-badge.verified { color: var(--ok); background: #7fd59b1a; }
 .deck-badge.playable { color: var(--warn); background: #efc35a1a; }
@@ -444,7 +483,7 @@ html:has(.screenshot-viewer[open]), html:has(.download-picker[open]) { overflow:
 .settings-panel > p { color: var(--text-2); max-width: 70ch; }
 .settings-panel form { display: grid; gap: 14px; }
 .settings-panel label > input:not([type="checkbox"]), .settings-panel label > select { width: 100%; }
-.settings-panel > button, .settings-panel > .actions, .steam-details > button, .panel > button, .about button, .empty > button, .storage-row > button, .download-card details > button, .updates-page > button, .update-composer > button, .feedback-composer > button { justify-self: start; }
+.settings-panel > button, .settings-panel > .actions, .about button, .empty > button, .storage-row > button, .download-card details > button, .updates-page > button, .update-composer > button, .feedback-composer > button { justify-self: start; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
 .inline-form { display: flex; gap: 8px; }
 .inline-form input { flex: 1; min-width: 0; }
@@ -558,8 +597,6 @@ body:has(.account-screen) { overflow: auto; }
   .detail-layout { grid-template-columns: 1fr; }
   .detail-side { position: static; }
   .settings-grid { grid-template-columns: 1fr; }
-  .dashboard-overview .stats { grid-template-columns: 1fr; }
-  .dashboard-overview .stats > div { border-right: 0; border-bottom: 1px solid var(--line); }
   .game-collection.list .card-text { grid-template-columns: 1fr; gap: 0; }
   .game-collection.list .card-extra { display: none; }
 }

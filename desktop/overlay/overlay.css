@@ -1,0 +1,53 @@
+/* Rarity follows flame temperature: amber is common, blue is the hottest and rarest. */
+:root { --glow: #ff7b3a; --glow-2: #ffb15c; font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, system-ui, sans-serif; }
+[data-tier="easy"] { --glow: #ffae4d; --glow-2: #ffd58f; }
+[data-tier="medium"], [data-tier="unrated"] { --glow: #ff7b3a; --glow-2: #ffb15c; }
+[data-tier="hard"] { --glow: #ff4b4b; --glow-2: #ff9a6b; }
+[data-tier="veryhard"] { --glow: #a678ff; --glow-2: #e3a6ff; }
+[data-tier="brutal"] { --glow: #45a8ff; --glow-2: #a6e6ff; }
+[data-kind="everflame"] { --glow: #ff7b3a; --glow-2: #ffd27a; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color: #fff; user-select: none; }
+#stage { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-end; padding: 46px 40px; }
+#stage[hidden] { display: none; }
+#stage[data-position^="top"] { align-items: flex-start; }
+#stage[data-position$="left"] { justify-content: flex-start; }
+#stage[data-position$="right"] { justify-content: flex-end; }
+#sparks { position: absolute; inset: 0; width: 100%; height: 100%; }
+#toast { --size: 92px; position: relative; height: var(--size); display: flex; align-items: center; }
+#stage[data-kind="everflame"] { padding-block: 88px; }
+[data-kind="everflame"] #toast { --size: 160px; }
+
+#emblem { position: absolute; left: 0; top: 0; width: var(--size); height: var(--size); display: grid; place-items: center; filter: drop-shadow(0 8px 22px #000a); }
+#halo { position: absolute; inset: -110%; opacity: 0; background: radial-gradient(circle, #ff8a3d8c, #ff5a1f33 38%, transparent 68%); }
+.wave { position: absolute; inset: 0; border: 3px solid var(--glow-2); border-radius: 50%; opacity: 0; }
+#ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#ring path { fill: var(--glow); }
+#ring path:nth-child(3n) { fill: var(--glow-2); }
+#face { position: relative; width: 78%; height: 78%; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: radial-gradient(circle at 50% 35%, #3a2a20, #14110f 75%); box-shadow: 0 0 0 2px #ffffff26 inset, 0 0 26px color-mix(in srgb, var(--glow) 65%, transparent); }
+#icon { width: 100%; height: 100%; object-fit: cover; }
+#flame { width: 66%; height: 66%; filter: drop-shadow(0 0 10px #ff7b3a); }
+[data-face="icon"] #flame, [data-face="flame"] #icon { display: none; }
+
+#capsule {
+  position: relative; overflow: hidden; height: calc(var(--size) - 12px); min-width: 420px; max-width: 700px;
+  display: flex; align-items: center; gap: 28px; padding: 0 30px 0 calc(var(--size) + 14px); border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--glow) 34%, #15110f), #15120f 62%);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--glow) 60%, transparent) inset, 0 16px 44px #000a;
+}
+[data-kind="everflame"] #capsule { min-width: 660px; max-width: 860px; padding-right: 48px; }
+#art { position: absolute; inset: 0; opacity: 0; background-size: cover; background-position: center 28%; -webkit-mask-image: linear-gradient(90deg, transparent 18%, #000 75%); mask-image: linear-gradient(90deg, transparent 18%, #000 75%); }
+[data-kind="everflame"] #art { opacity: 0.6; }
+#sheen { position: absolute; top: 0; bottom: 0; left: 0; width: 34%; background: linear-gradient(90deg, transparent, #ffffff3d, transparent); transform: translateX(-140%) skewX(-20deg); }
+#copy { position: relative; display: grid; gap: 2px; min-width: 0; flex: 1; text-shadow: 0 1px 6px #000a; }
+#copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#heading { color: var(--glow-2); font-size: 14px; font-weight: 600; }
+#title { font-size: 21px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; }
+#subtitle { color: #ffffffb8; font-size: 13px; }
+[data-kind="everflame"] #heading { font-size: 21px; font-weight: 700; background: linear-gradient(90deg, #fff, #ffd27a 45%, #ff8a4a); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
+[data-kind="everflame"] #title { font-size: 31px; }
+[data-kind="everflame"] #subtitle { font-size: 15px; color: #ffffffd9; }
+#rarity { position: relative; flex: none; display: grid; justify-items: end; gap: 1px; }
+#rarity[hidden] { display: none; }
+#percent { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#tier { font-size: 12.5px; font-weight: 600; color: var(--glow-2); }

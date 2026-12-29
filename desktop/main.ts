@@ -31,7 +31,10 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { AchievementTracker } from "./achievements";
+import { AchievementOverlay, popupCard } from "./achievement-overlay";
+import { difficulty, popupPositions, type AchievementEvent, type AchievementSettings } from "../src/achievement-types";
 import { launchResult, STARTUP_GRACE_MS } from './launch-result';
 import {launchHealth} from './launch-health';
 import {folderInventory,verifiedFolderCopy,managedMoveSource,retargetMoveMarker} from './storage';
@@ -53,7 +56,8 @@ import {
   steamAccounts,
   readLocalDashboard,
   publicDashboard,
-  onlineAchievements,
+  steamJson,
+  parseVdf,
 } from "./steam-dashboard";
 import type { Game } from "../src/types";
 import type { V2Action, Preferences } from "../src/v2types";
@@ -64,6 +68,7 @@ if (process.env.EMBER_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.EMBER_DATA_DIR));
 let win: BrowserWindow, downloads: DownloadManager;
 let quitting = false;
+let closeOverlay = () => {};
 let tray: Tray | undefined;
 const running = new Map<string, number>();
 let observeChanges=()=>{};
@@ -464,6 +469,61 @@ else
         changed();
         return g;
       }
+      const steamFolders = () => [...new Set([
+        ...(library.data.steamRoots || []),
+        // Isolated test data must not fall back to the real Steam installation.
+        ...(process.env.EMBER_DATA_DIR && library.data.steamRoots?.length ? [] : [defaultSteam]),
+      ])];
+      const steamCredentials = async () => {
+        const steamId = state.data.ownership.steamId;
+        if (!steamId) return;
+        try {
+          return { steamId, key: safeStorage.decryptString(await readFile(path.join(root, "steam-key.bin"))) };
+        } catch {
+          return;
+        }
+      };
+      // The connected account wins; otherwise use whoever is signed in to Steam.
+      const steamAccount = async () => {
+        const short = (id: string) => String(BigInt(id) - 76561197960265728n);
+        if (state.data.ownership.steamId) return short(state.data.ownership.steamId);
+        for (const folder of steamFolders()) {
+          try {
+            const users = Object.entries<any>(parseVdf(await readFile(path.join(folder, "config", "loginusers.vdf"), "utf8")).users || {}).filter(([id]) => /^7656119\d{10}$/.test(id));
+            const current = users.find(([, user]) => user?.mostrecent === "1") || (users.length === 1 ? users[0] : undefined);
+            if (current) return short(current[0]);
+          } catch { /* Try the next folder. */ }
+          const folders = await steamAccounts(folder);
+          if (folders.length === 1) return folders[0];
+        }
+      };
+      const achievementSettings = (): AchievementSettings => ({
+        popups: state.data.preferences.achievementPopups !== false,
+        sound: state.data.preferences.achievementSound !== false,
+        position: state.data.preferences.achievementPosition || "bottom",
+      });
+      const overlay = new AchievementOverlay(__dirname, () => ({ ...achievementSettings(), reduceMotion: state.data.preferences.reduceMotion === true }));
+      closeOverlay = () => overlay.close();
+      const heroArt = (id: string) => library.data.games.find((g) => g.steamId === id)?.hero || `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_hero.jpg`;
+      const showAchievements = (events: AchievementEvent[]) =>
+        overlay.show(events.map((event) => popupCard(event, event.kind === "everflame" ? heroArt(event.appId) : undefined)));
+      const achievements = new AchievementTracker(root, {
+        roots: steamFolders,
+        account: steamAccount,
+        games: () => library.data.games.flatMap((g) => (g.store === "steam" && g.steamId ? [{ appId: g.steamId, name: g.name }] : [])),
+        credentials: steamCredentials,
+        get: steamJson,
+        changed,
+        onEvents: (events) => { if (accounts.user && !quitting && achievementSettings().popups) showAchievements(events); },
+      });
+      await achievements.load();
+      const runningSteamApp = () => new Promise<string | undefined>((resolve) => {
+        if (process.platform !== "win32") return resolve(undefined);
+        execFile("reg.exe", ["query", "HKCU\\Software\\Valve\\Steam", "/v", "RunningAppID"], { windowsHide: true, timeout: 3000 }, (error, output) => {
+          const id = error ? 0 : parseInt(/0x([0-9a-f]+)/i.exec(output)?.[1] || "0", 16);
+          resolve(id ? String(id) : undefined);
+        });
+      });
       async function launch(id: string) {
         if(storageLocks.has(id))throw Error('Wait for this game to finish moving.');
         await accounts.require(true);
@@ -794,6 +854,7 @@ else
               busy,
               message,
               launcherUpdate:launcherUpdates.status(),
+              achievementsRevision: achievements.currentRevision,
             };
           }
           case "detectInstall":
@@ -851,22 +912,27 @@ else
           case "detail":
             if(String(p.id).startsWith('chart-'))return catalog.chartDetail(p.id,true);
             return gameDetail(appId(p.id));
-          case "achievements": {
-            const id = appId(p.id), g = library.data.games.find(g => g.steamId === id);
-            if (!g) return;
-            if (!p.force && g.steam?.achievementUpdated && Date.now() - Date.parse(g.steam.achievementUpdated) < 3600000) return;
-            const steamId = state.data.ownership.steamId;
-            let stats;
-            try {
-              if (!steamId) throw Error("Not connected");
-              const key = safeStorage.decryptString(await readFile(path.join(root, "steam-key.bin")));
-              stats = await onlineAchievements(id, steamId, key, g.steam);
-            } catch {
-              stats = { ...g.steam, achievementMessage: "Connect your Steam account in Settings to load online achievements, or retry if Steam is unavailable." };
+          case "achievements":
+            return achievements.detail(appId(p.id), p.force === true);
+          case "achievementOverview":
+            return achievements.overview();
+          case "achievementSettings": {
+            if (p.popups !== undefined) {
+              if (typeof p.popups !== "boolean" || typeof p.sound !== "boolean" || !popupPositions.includes(p.position)) throw Error("Invalid achievement settings.");
+              Object.assign(state.data.preferences, { achievementPopups: p.popups, achievementSound: p.sound, achievementPosition: p.position });
+              await state.save();
             }
-            if (state.data.ownership.steamId !== steamId) return;
-            await library.mutate(d => { const target = d.games.find(x => x.id === g.id); if (target) target.steam = { ...target.steam, ...stats }; });
-            changed(); return;
+            return achievementSettings();
+          }
+          case "achievementTest": {
+            if (overlay.busy) throw Error("Wait for the current pop-up to finish.");
+            const { recent, games } = achievements.overview(), id = recent[0]?.appId || "620", name = recent[0]?.game || "Portal 2";
+            const game = games.find((g) => g.appId === id), percent = ({ easy: 73.9, medium: 31.4, hard: 11.2, veryhard: 2.6, brutal: 0.3 } as Record<string, number>)[p.kind];
+            if (p.kind !== "everflame" && percent === undefined) throw Error("Unknown pop-up.");
+            showAchievements([percent === undefined
+              ? { kind: "everflame", appId: id, game: name, total: game?.total || 51, rarest: game?.rarest }
+              : { kind: "achievement", appId: id, game: name, item: { id: "preview", name: difficulty(percent).label + " achievement", description: "", percent } }]);
+            return;
           }
           case "rankings": {
             if (p.refresh || !state.data.rankings.ids.length || Date.now() >= state.data.rankings.nextRefresh)
@@ -1241,7 +1307,7 @@ else
         try {
           return await action(type, p);
         } finally {
-          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage'].includes(type)) changed();
+          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest'].includes(type)) changed();
         }
       });
       function createWindow() {
@@ -1273,6 +1339,8 @@ else
           state.data.preferences.uiZoom=direction==='reset'?1:changeZoom(state.data.preferences.uiZoom||1,direction==='in'?1:-1);
           fitDisplay();void state.save().catch(report);
         });
+        // The pop-up window must never keep Ember alive after its main window closes.
+        win.on('closed',()=>overlay.close());
         win.on('resize',fitDisplay);win.on('move',fitDisplay);
         win.webContents.on('did-finish-load',fitDisplay);
         win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -1305,6 +1373,20 @@ else
       if (!process.env.EMBER_DATA_DIR) void syncSources().catch(report);
       const poll = setInterval(() => void scan().catch(report), 30000);
       poll.unref();
+      const achievementScan = () => achievements.scan().catch((e) => console.error("Achievement scan failed:", e));
+      const registerGames = () => { if (!process.env.EMBER_DATA_DIR) void achievements.registerAll().catch((e) => console.error("Achievement registration failed:", e)); };
+      void achievementScan().then(registerGames);
+      const achievementPoll = setInterval(() => void achievementScan(), 3000);
+      achievementPoll.unref();
+      const registerPoll = setInterval(registerGames, 30 * 60000);
+      registerPoll.unref();
+      let asking = false;
+      const onlinePoll = setInterval(() => {
+        if (asking || !state.data.ownership.steamId) return;
+        asking = true;
+        void runningSteamApp().then((id) => (id ? achievements.syncOnline(id) : undefined)).catch(() => {}).finally(() => { asking = false; });
+      }, 10000);
+      onlinePoll.unref();
       const ranks = setInterval(() => {
         if (Date.now() >= state.data.rankings.nextRefresh)
           void catalog.refreshRankings().then(changed).catch(report);
@@ -1329,6 +1411,7 @@ app.on("before-quit", (e) => {
   if (!quitting && downloads) {
     e.preventDefault();
     quitting = true;
+    closeOverlay();
     void (async()=>{
       try {await downloads.shutdown();}
       catch(e) {console.error('Download shutdown failed:',e);}

@@ -373,31 +373,3 @@ export async function publicDashboard(
     }
   return result;
 }
-
-export async function onlineAchievements(id: string, steamId: string, key: string, previous: SteamDashboard = {}, get: FetchJson = steamJson): Promise<SteamDashboard> {
-  if (!/^\d+$/.test(id) || !/^\d{17}$/.test(steamId) || !/^[a-f0-9]{32}$/i.test(key)) throw Error("Invalid Steam credentials.");
-  const result = { ...previous, achievementUpdated: new Date().toISOString(), achievementMessage: "" };
-  const query = new URLSearchParams({ appid: id, steamid: steamId, key, l: "english" });
-  const [schema, player] = await Promise.allSettled([
-    get("https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?" + query),
-    get("https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?" + query),
-  ]);
-  const definitions = schema.status === "fulfilled" ? schema.value?.game?.availableGameStats?.achievements : undefined;
-  const progress = player.status === "fulfilled" && player.value?.playerstats?.success === true ? player.value.playerstats.achievements : undefined;
-  if (!Array.isArray(definitions)) {
-    result.achievementMessage = "Steam achievement definitions are unavailable. Existing details are retained; try Refresh achievements.";
-    return result;
-  }
-  const states = new Map<string, any>((Array.isArray(progress) ? progress : []).map((a: any) => [a.apiname, a]));
-  result.achievements = definitions.map((a: any) => {
-    const state = states.get(a.name);
-    return { id: a.name, name: a.displayName || a.name, description: a.description || "", icon: iconUrl(a.icon), hidden: a.hidden === 1,
-      unlocked: state && [0, 1].includes(state.achieved) ? state.achieved === 1 : undefined,
-      unlockedAt: state?.achieved === 1 && Number.isSafeInteger(state.unlocktime) && state.unlocktime > 0 ? state.unlocktime : undefined };
-  });
-  result.achievementTotal = definitions.length;
-  result.achievementUnlocked = Array.isArray(progress) && result.achievements.every(a => a.unlocked !== undefined) ? result.achievements.filter(a => a.unlocked).length : undefined;
-  result.achievementMessage = Array.isArray(progress) ? "Updated from Steam." : "Achievement icons and descriptions loaded. Your unlock progress is private or unavailable on Steam.";
-  validateSteamDashboard(result);
-  return result;
-}

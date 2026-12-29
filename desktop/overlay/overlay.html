@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' ember-art: https://*.steamstatic.com">
+<title>Ember achievement</title>
+<link rel="stylesheet" href="./overlay.css">
+</head>
+<body>
+<div id="stage" hidden>
+  <canvas id="sparks"></canvas>
+  <div id="toast" role="status">
+    <div id="capsule">
+      <div id="art"></div>
+      <div id="sheen"></div>
+      <div id="copy">
+        <span id="heading"></span>
+        <strong id="title"></strong>
+        <span id="subtitle"></span>
+      </div>
+      <div id="rarity"><b id="percent"></b><span id="tier"></span></div>
+    </div>
+    <div id="emblem">
+      <div id="halo"></div><div class="wave"></div><div class="wave"></div>
+      <svg id="ring" viewBox="0 0 120 120" aria-hidden="true"></svg>
+      <div id="face">
+        <img id="icon" alt="">
+        <svg id="flame" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="outer" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset=".5" stop-color="#ff7b3a"/><stop offset="1" stop-color="#d9361c"/></linearGradient>
+            <linearGradient id="inner" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#ffd06b"/></linearGradient>
+          </defs>
+          <path fill="url(#outer)" d="M34 3c2 11 16 18 16 34 0 13-8 23-18 23S14 51 14 39c0-9 5-14 7-21 4 3 5 7 5 11 5-6 8-15 8-26Z"/>
+          <path fill="url(#inner)" d="M33 31c1 7 8 10 8 18 0 6-4 10-9 10s-9-4-9-10c0-7 8-10 10-18Z"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="./overlay.js"></script>
+</body>
+</html>

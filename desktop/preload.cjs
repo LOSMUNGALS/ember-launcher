@@ -15,7 +15,7 @@ const actions = new Set([
   "catalog",
   "detail",
   "detectInstall",
-  "achievements",
+  "achievements", "achievementOverview", "achievementSettings", "achievementTest",
   "rankings",
   "saveGame",
   "removeGame",

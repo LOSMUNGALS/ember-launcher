@@ -36,6 +36,9 @@ export interface CatalogGame {
 export interface Preferences {
   uiZoom?:number;notifyDownloads?:boolean;notifyErrors?:boolean;announcementBadge?:boolean;reduceMotion?:boolean;highContrast?:boolean;
   resumeDownloads?: boolean;
+  achievementPopups?: boolean;
+  achievementSound?: boolean;
+  achievementPosition?: import("./achievement-types").PopupPosition;
   region: string;
   concurrency: number;
   minimumPositive: number;
@@ -140,6 +143,7 @@ export interface V2State {
 export interface V2Snapshot {
   launcherUpdate?:import('./launcher-update-types').LauncherUpdateState;
   sourcesRevision?: string;
+  achievementsRevision?: number;
   state: V2State;
   games: Game[];
   platform: string;
@@ -161,7 +165,7 @@ export type V2Action =
   | "connectSteam"
   | "disconnectSteam"
   | "catalog"
-  | "achievements"
+  | "achievements" | "achievementOverview" | "achievementSettings" | "achievementTest"
   | "detail"
   | "detectInstall"
   | "rankings"

@@ -22,8 +22,8 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from "react"
 import { createRoot } from "react-dom/client";
 import type { Game } from "./types";
 import type { CatalogGame, V2Snapshot, V2Action, Preferences } from "./v2types";
+import { AchievementPanel, AchievementsPage, AchievementPreferences } from "./Achievements";
 import {
-  SteamDetails,
   AboutGame,
   playedSeconds,
   deckLabel,
@@ -35,7 +35,7 @@ import { steamCoverSources } from "./steam-covers";
 import "./ember.css";
 const navigation = [
   ["", ["Home"]],
-  ["Library", ["Library", "Steam Library"]],
+  ["Library", ["Library", "Steam Library", "Achievements"]],
   ["Discover", ["All Games", "Coming Soon", "Top Sellers"]],
   ["Ember", ["Downloads", "Feedback", "Settings"]],
 ] as const;
@@ -43,6 +43,7 @@ const icons: Record<string, IconName> = {
   Home: "home",
   Library: "library",
   "Steam Library": "steam",
+  Achievements: "trophy",
   "All Games": "compass",
   "Coming Soon": "calendar",
   "Top Sellers": "trending",
@@ -504,6 +505,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   const totalPlayed = games.reduce((sum, g) => sum + playedSeconds(g), 0);
   const heroArt = heroGame?.hero || heroMeta?.banner || heroMeta?.cover;
   const detailArt = game?.hero || selectedMeta?.banner || selectedMeta?.cover;
+  // Any Steam game lists its achievements, whether or not it is owned or installed.
+  const achievementApp = detail ? [game?.steamId, selectedMeta?.steamAppId, selectedMeta?.appId, detailCatalogId].find((id) => id && /^\d+$/.test(id)) : undefined;
   const facts: [string, React.ReactNode][] = detail ? [
     ["Playtime", game ? playLabel(game) : "—"],
     ["Last played", !game ? "—" : last(game) ? relativeDay(last(game)) : playedSeconds(game) > 0 || (game.store === "steam" && game.steam?.playtimeMinutes === undefined) ? "Unknown" : "Never"],
@@ -618,7 +621,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                   ) : game ? <AboutGame game={game} /> : null}
                   {selectedMeta?.screenshots.length ? <ScreenshotGallery key={detail} images={selectedMeta.screenshots} /> : null}
                   {selectedMeta?.trailers?.length ? <section><h2>Trailer</h2><Trailer poster={selectedMeta.banner} src={selectedMeta.trailers[0]} /></section> : null}
-                  {game?.store === "steam" && <SteamDetails game={game} />}
+                  {achievementApp && <AchievementPanel key={achievementApp} appId={achievementApp} revision={snap.achievementsRevision} />}
                 </div>
                 <aside className="detail-side">
                   <dl className="facts">
@@ -703,6 +706,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                 )}
               </section>
             </>
+          ) : page === "Achievements" ? (
+            <AchievementsPage revision={snap.achievementsRevision} query={query} onOpenGame={(id) => open(games.find((g) => g.steamId === id)?.id || "steam-" + id)} />
           ) : libraryPage ? (
             <>
               <div className="page-heading">
@@ -974,7 +979,7 @@ function Settings({ snap, call, admin }: { admin: boolean; snap: V2Snapshot; cal
         <div className="actions"><button className="primary">Save preferences</button></div>
       </form>
       <SourceSettings sources={snap.state.sources} call={call} />
-      <SaveProtection games={snap.games} /><Personalization /><CloudLibrary /><StorageManager />
+      <AchievementPreferences /><SaveProtection games={snap.games} /><Personalization /><CloudLibrary /><StorageManager />
       {snap.launcherUpdate && <section className="settings-panel">
         <h2>Launcher updates</h2>
         <p>Installed version {snap.launcherUpdate.currentVersion}. {snap.launcherUpdate.supported ? "Ember checks for new releases at startup and every 15 minutes." : snap.launcherUpdate.reason}</p>
