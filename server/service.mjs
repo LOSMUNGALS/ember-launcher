@@ -3,11 +3,13 @@ import {cloudEntries} from './cloud-library.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes, scrypt as derive, timingSafeEqual, createHash} from 'node:crypto';
 import {promisify} from 'node:util';
+import {ApiError} from './errors.mjs';
+import {socialAction,socialSchema,friendIds} from './social.mjs';
 import {feedbackLabels,feedbackId,feedbackInput} from './feedback-validation.mjs';
 const scrypt=promisify(derive);
 const digest=t=>createHash('sha256').update(t).digest('hex');
 const DAY=86400000;
-export class ApiError extends Error {constructor(status,message){super(message);this.status=status;}}
+export {ApiError};
 const fail=(status,message)=>{throw new ApiError(status,message);};
 function credentials(p){
  const email=String(p.email||'').trim().toLowerCase(), username=String(p.username||'').trim();
@@ -52,7 +54,7 @@ export class Accounts {
    CREATE TABLE IF NOT EXISTS feedback_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,threadId INTEGER NOT NULL REFERENCES feedback_threads(id),author INTEGER NOT NULL REFERENCES users(id),body TEXT NOT NULL,created INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS feedback_images(id INTEGER PRIMARY KEY AUTOINCREMENT,messageId INTEGER NOT NULL REFERENCES feedback_messages(id),data TEXT NOT NULL);
    CREATE INDEX IF NOT EXISTS feedback_message_thread ON feedback_messages(threadId,id);
-   CREATE INDEX IF NOT EXISTS feedback_image_message ON feedback_images(messageId);`);
+   CREATE INDEX IF NOT EXISTS feedback_image_message ON feedback_images(messageId);${socialSchema}`);
  }
  cloudSave(token,key,p){
  const user=this.authorize(token);if(typeof key!=='string'||! /^[\w-]{1,220}$/.test(key))fail(400,'Invalid game identity.');
@@ -239,6 +241,8 @@ export class Accounts {
    this.db.exec('COMMIT');return {ok:true};
   }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
+ social(token,action,p,hub){const user=this.authorize(token);return socialAction(this.db,user,action,p,hub,this.now);}
+ friendIds(id){return friendIds(this.db,id);}
  latestPost(token){this.authorize(token);return {latest:this.db.prepare('SELECT COALESCE(MAX(id),0) id FROM posts').get().id};}
  posts(token,before=Number.MAX_SAFE_INTEGER){this.authorize(token);return this.db.prepare("SELECT p.id,p.body,p.media,p.created,CASE WHEN u.role='admin' THEN 'LOSMUNGALS' ELSE u.username END author FROM posts p JOIN users u ON u.id=p.author WHERE p.id<? ORDER BY p.id DESC LIMIT 50").all(Number(before)||Number.MAX_SAFE_INTEGER).map(p=>({...p,media:JSON.parse(p.media)}));}
  publish(token,p){const u=this.authorize(token,true),body=String(p.body||'').trim();if(!body||body.length>20000)fail(400,'Write an update between 1 and 20,000 characters.');const media=validMedia(p.media||[]);this.db.prepare('INSERT INTO posts(body,media,created,author) VALUES(?,?,?,?)').run(body,JSON.stringify(media),this.now(),u.id);return {ok:true};}

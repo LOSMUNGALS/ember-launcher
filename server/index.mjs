@@ -5,8 +5,10 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {Accounts,ApiError} from './service.mjs';
 import {resendMailer} from './email.mjs';
+import {SocialHub} from './social-hub.mjs';
+import {validPresence} from './social.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
-export async function startService({directory=path.resolve('.account-service'),port=Number(process.env.PORT||4783),host=process.env.HOST||'127.0.0.1',adminEmail=process.env.EMBER_ADMIN_EMAIL||'nicolas2mv@gmail.com',publicUrl=process.env.PUBLIC_URL,sendReset=resendMailer(),accountStore}={}){
+export async function startService({directory=path.resolve('.account-service'),port=Number(process.env.PORT||4783),host=process.env.HOST||'127.0.0.1',adminEmail=process.env.EMBER_ADMIN_EMAIL||'nicolas2mv@gmail.com',publicUrl=process.env.PUBLIC_URL,sendReset=resendMailer(),accountStore,hub=new SocialHub()}={}){
  await mkdir(directory,{recursive:true});
  const hosted=process.env.RENDER==='true';
  if(hosted&&(!process.env.TURSO_DATABASE_URL||!process.env.TURSO_AUTH_TOKEN))throw Error('Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Render Environment before deploying. Local SQLite fallback is disabled on Render.');
@@ -16,6 +18,9 @@ export async function startService({directory=path.resolve('.account-service'),p
  const setupToken=randomBytes(32).toString('hex');
  const limits=new Map();
  const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
+ // Tells friends when someone comes online, leaves or changes game.
+ const announce=async(id,presence)=>{for(const friend of await accounts.friendIds(id))hub.notify(friend,{type:'presence',id,presence});};
+ const sweep=setInterval(()=>{for(const id of hub.expired())void announce(id,null).catch(()=>{});},15000);sweep.unref();
  const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');
   try{
@@ -33,8 +38,8 @@ export async function startService({directory=path.resolve('.account-service'),p
    let body={};
    if(req.method==='POST'){
     if(!String(req.headers['content-type']).startsWith('application/json'))throw new ApiError(415,'Use JSON.');
-    if(route==='/api/saves'||route==='/api/library'||route==='/api/feedback'||route==='/api/feedback/reply')await accounts.authorize(token);
-    const maxBytes=route==='/api/saves'?3200000:route==='/api/library'||route==='/api/feedback'||route==='/api/feedback/reply'?2200000:65536;
+    if(route.startsWith('/api/social/')||route==='/api/saves'||route==='/api/library'||route==='/api/feedback'||route==='/api/feedback/reply')await accounts.authorize(token);
+    const maxBytes=route==='/api/social/send'?3000000:route==='/api/social/setImage'?1000000:route==='/api/social/stats'?900000:route==='/api/saves'?3200000:route==='/api/library'||route==='/api/feedback'||route==='/api/feedback/reply'?2200000:65536;
     let bytes=0,chunks=[];for await(const chunk of req){bytes+=chunk.length;if(bytes>maxBytes)throw new ApiError(413,'Request is too large.');chunks.push(chunk);}
     try{body=JSON.parse(Buffer.concat(chunks).toString()||'{}');}catch{throw new ApiError(400,'Invalid JSON.');}
     if(!body||typeof body!=='object'||Array.isArray(body))throw new ApiError(400,'Invalid request.');
@@ -67,6 +72,19 @@ export async function startService({directory=path.resolve('.account-service'),p
    else if(req.method==='POST'&&route==='/api/feedback')result=await accounts.createFeedback(token,body);
    else if(req.method==='POST'&&route==='/api/feedback/reply')result=await accounts.replyFeedback(token,body);
    else if(req.method==='POST'&&route==='/api/feedback/moderate')result=await accounts.moderateFeedback(token,body);
+   else if(req.method==='POST'&&route==='/api/social/poll'){
+    // Held open until something happens, so it must stay outside the account queue.
+    const user=await accounts.authorize(token);
+    if(body.leave===true){if(hub.leave(user.id))await announce(user.id,null);result={ok:true};}
+    else{
+     const presence=validPresence(body),gone=new AbortController();res.on('close',()=>gone.abort());
+     if(hub.beat(user.id,presence))await announce(user.id,presence);
+     result=await hub.wait(user.id,body.cursor,gone.signal);if(gone.signal.aborted)return;
+     // Access can be revoked while a request is waiting.
+     await accounts.authorize(token);
+    }
+   }
+   else if(req.method==='POST'&&route.startsWith('/api/social/'))result=await accounts.social(token,route.slice(12),body,hub);
    else if(req.method==='GET'&&route==='/api/updates')result={posts:await accounts.posts(token,url.searchParams.get('before')||undefined)};
    else if(req.method==='GET'&&route==='/api/updates/latest')result=await accounts.latestPost(token);
    else if(req.method==='POST'&&route==='/api/updates')result=await accounts.publish(token,body);
@@ -79,7 +97,7 @@ export async function startService({directory=path.resolve('.account-service'),p
  });
  server.requestTimeout=15000;server.headersTimeout=10000;
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve);});
- return {server,accounts,setupToken,url:publicUrl||`http://${host}:${server.address().port}`,close:()=>new Promise((resolve,reject)=>server.close(()=>{Promise.resolve(accounts.close()).then(resolve,reject);}))};
+ return {server,accounts,setupToken,url:publicUrl||`http://${host}:${server.address().port}`,close:()=>new Promise((resolve,reject)=>{clearInterval(sweep);hub.close();server.close(()=>{Promise.resolve(accounts.close()).then(resolve,reject);});setTimeout(()=>server.closeAllConnections(),400).unref();})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
  const service=await startService();

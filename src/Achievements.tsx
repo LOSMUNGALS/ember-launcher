@@ -159,11 +159,11 @@ export function AchievementsPage({ revision, query, onOpenGame }: { revision?: n
   if (!data) return <div className="page-heading"><div><h1>Achievements</h1><p className="muted" role={error ? "alert" : "status"}>{error || "Loading your achievements…"}</p></div></div>;
   const current = data.games.find((game) => game.appId === selected);
   if (current) return (
-    <div className="achievements-page" ref={top}>
+    <div className="achievements-page" ref={top} data-page={"achievements-" + current.appId}>
       <div className="page-heading">
         <div className="achievement-game-heading">
           <span className="achievement-cover"><GameCover key={current.appId} sources={[current.cover, ...steamCoverSources(current.appId)]} title={current.name} /></span>
-          <div><button className="link" onClick={() => setSelected(undefined)}><Icon name="back" size={15} />All games</button><h1>{current.name}</h1></div>
+          <div><button className="link" data-nav-back="" onClick={() => setSelected(undefined)}><Icon name="back" size={15} />All games</button><h1>{current.name}</h1></div>
         </div>
         <button onClick={() => onOpenGame(current.appId)}>Open game page</button>
       </div>
@@ -219,7 +219,7 @@ export function AchievementsPage({ revision, query, onOpenGame }: { revision?: n
         </div>
         <ul className="achievement-games">
           {games.slice(0, limit).map((game) => (
-            <li key={game.appId}>
+            <li key={game.appId} data-nav-id={game.appId}>
               <button onClick={() => setSelected(game.appId)}>
                 <span className="achievement-cover"><GameCover sources={[game.cover, ...steamCoverSources(game.appId)]} title={game.name} /></span>
                 <span className="achievement-game-text">

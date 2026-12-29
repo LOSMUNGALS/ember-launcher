@@ -72,7 +72,10 @@
         "zip"
       ],
       "category": "public.app-category.games",
-      "icon": "public/launcher-source.png"
+      "icon": "public/launcher-source.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Ember uses the microphone only while you record a voice message."
+      }
     },
     "nsis": {
       "oneClick": true,

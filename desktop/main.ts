@@ -24,6 +24,8 @@ import {
   safeStorage,
   screen,
   Notification,
+  globalShortcut,
+  powerMonitor,
   Tray,
   Menu,
 } from "electron";
@@ -32,6 +34,11 @@ import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
+import { hearthZoom, imageExtensions, listFolder, NewsReader, readAttachment, runPower } from "./hearth";
+import type { HearthPrompt } from "../src/hearth-types";
+import { DayLog, SocialClient, currentLobby, describeMessage, joinLink, playedGames } from "./social";
+import { InviteWindow } from "./invite-window";
+import { inviteKeys, type CurrentGame, type SocialEvent, type SocialSettings } from "../src/social-types";
 import { AchievementTracker } from "./achievements";
 import { AchievementOverlay, popupCard } from "./achievement-overlay";
 import { difficulty, popupPositions, type AchievementEvent, type AchievementSettings } from "../src/achievement-types";
@@ -58,6 +65,7 @@ import {
   publicDashboard,
   steamJson,
   parseVdf,
+  localPlaytimes,
 } from "./steam-dashboard";
 import type { Game } from "../src/types";
 import type { V2Action, Preferences } from "../src/v2types";
@@ -69,6 +77,7 @@ if (process.env.EMBER_DATA_DIR)
 let win: BrowserWindow, downloads: DownloadManager;
 let quitting = false;
 let closeOverlay = () => {};
+let stopSocial: () => Promise<void> = async () => {};
 let tray: Tray | undefined;
 const running = new Map<string, number>();
 let observeChanges=()=>{};
@@ -163,10 +172,13 @@ else
           return new Response("Not found", { status: 404 });
         }
       });
-      session.defaultSession.setPermissionRequestHandler((_w, _p, cb) =>
-        cb(false),
+      // Only Ember's own window may ask for anything, and only for the microphone.
+      session.defaultSession.setPermissionRequestHandler((contents, permission, allow, details) =>
+        allow(Boolean(win && !win.isDestroyed()) && contents === win.webContents && permission === "media" && (details as Electron.MediaAccessPermissionRequest).mediaTypes?.join() === "audio"),
       );
-      session.defaultSession.setPermissionCheckHandler(() => false);
+      session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+        Boolean(win && !win.isDestroyed()) && contents === win.webContents && permission === "media" && details.mediaType === "audio",
+      );
       const defaultSteam =
         process.platform === "win32"
           ? path.join(
@@ -194,17 +206,42 @@ else
         )
           throw Error("Choose a Windows .exe file.");
       };
-      const confirm = async (title: string, detail: string) =>
-        (
-          await dialog.showMessageBox(win, {
-            type: "question",
-            message: title,
-            detail,
-            buttons: ["Cancel", "Continue"],
-            defaultId: 0,
-            cancelId: 0,
-          })
-        ).response === 1;
+      // Windows' own dialogs can't be used with a controller, so Hearth mode asks
+      // the same questions inside Ember and waits for the answer here.
+      let hearth = false;
+      const prompts = new Map<string, { answer: (value: unknown) => void; extensions?: string[]; browse: boolean }>();
+      const ask = (prompt: HearthPrompt extends infer P ? (P extends HearthPrompt ? Omit<P, "id"> : never) : never, extensions?: string[]) =>
+        new Promise<unknown>((resolve) => {
+          const id = randomUUID();
+          prompts.set(id, { answer: resolve, extensions, browse: prompt.kind === "browse" });
+          win.webContents.send("ember-prompt", { ...prompt, id });
+        });
+      const answerPrompt = (id: string, value: unknown) => {
+        const prompt = prompts.get(id);
+        prompts.delete(id);
+        prompt?.answer(value);
+      };
+      const cancelPrompts = () => { for (const id of [...prompts.keys()]) answerPrompt(id, undefined); };
+      const confirm = async (title: string, detail: string, action = "Continue") =>
+        hearth
+          ? (await ask({ kind: "confirm", title, detail, action })) === true
+          : (
+              await dialog.showMessageBox(win, {
+                type: "question",
+                message: title,
+                detail,
+                buttons: ["Cancel", action],
+                defaultId: 0,
+                cancelId: 0,
+              })
+            ).response === 1;
+      const showOpen = async (options: Electron.OpenDialogOptions): Promise<{ canceled: boolean; filePaths: string[] }> => {
+        if (!hearth) return dialog.showOpenDialog(win, options);
+        const files = options.properties?.includes("openFile"), extensions = files ? (options.filters?.flatMap((filter) => filter.extensions) ?? ["*"]) : undefined;
+        const chosen = await ask({ kind: "browse", title: options.title || "Choose a file", folder: !files, start: options.defaultPath }, extensions);
+        return typeof chosen === "string" && path.isAbsolute(chosen) ? { canceled: false, filePaths: [chosen] } : { canceled: true, filePaths: [] };
+      };
+      const news = new NewsReader(steamJson);
       async function scan() {
         if (scanning) return;
         scanning = true;
@@ -422,7 +459,7 @@ else
       }
       async function add(file?: string, name?: string, steamId?: string, catalogId?:string) {
         if (!file) {
-          const result = await dialog.showOpenDialog(win, {
+          const result = await showOpen({
             title: "Choose a native game",
             properties: ["openFile"],
             filters:
@@ -517,13 +554,141 @@ else
         onEvents: (events) => { if (accounts.user && !quitting && achievementSettings().popups) showAchievements(events); },
       });
       await achievements.load();
+      // Automated checks can pretend to be in a game, but only with throwaway data.
+      const pretend: CurrentGame | undefined = process.env.EMBER_DATA_DIR && process.env.EMBER_FAKE_GAME ? JSON.parse(process.env.EMBER_FAKE_GAME) : undefined;
       const runningSteamApp = () => new Promise<string | undefined>((resolve) => {
+        if (process.env.EMBER_DATA_DIR) return resolve(pretend?.appId);
         if (process.platform !== "win32") return resolve(undefined);
         execFile("reg.exe", ["query", "HKCU\\Software\\Valve\\Steam", "/v", "RunningAppID"], { windowsHide: true, timeout: 3000 }, (error, output) => {
           const id = error ? 0 : parseInt(/0x([0-9a-f]+)/i.exec(output)?.[1] || "0", 16);
           resolve(id ? String(id) : undefined);
         });
       });
+      let current: CurrentGame | undefined, greeted = "", lobbyAt = 0;
+      const gameNames: Record<string, string> = await readFile(path.join(root, "game-names.json"), "utf8").then(JSON.parse, () => ({}));
+      const dayFile = path.join(root, "play-days.json"), dayLog = new DayLog(await readFile(dayFile, "utf8").then(JSON.parse, () => ({})));
+      let tickAt = Date.now(), daysSaved = Date.now();
+      const saveDays = async () => { daysSaved = Date.now(); await writeFile(dayFile, JSON.stringify(dayLog.days), { mode: 0o600 }); };
+      const hiddenApps = () => new Set(library.data.games.flatMap((g) => (g.hidden && g.steamId ? [g.steamId] : [])));
+      const appName = (id: string) => library.data.games.find((g) => g.steamId === id)?.name || achievements.nameOf(id) || state.data.catalog[id]?.title || gameNames[id];
+      /** Steam lists every app by number; this fills in titles Ember hasn't met yet. */
+      const learnNames = async (ids: string[]) => {
+        const wanted = ids.filter((id) => gameNames[id] === undefined && !appName(id)).slice(0, 1500);
+        for (let i = 0; i < wanted.length; i += 50) {
+          const batch = wanted.slice(i, i + 50), query = { ids: batch.map((id) => ({ appid: Number(id) })), context: { language: "english", country_code: "US" }, data_request: {} };
+          const rows = (await steamJson("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + encodeURIComponent(JSON.stringify(query))))?.response?.store_items;
+          if (!Array.isArray(rows)) return;
+          // Type 0 is a game; tools, soundtracks and videos are not something you play.
+          for (const id of batch) { const row = rows.find((entry: any) => String(entry?.appid) === id); gameNames[id] = row?.success === 1 && row.type === 0 ? String(row.name).slice(0, 200) : ""; }
+        }
+        if (wanted.length) await writeFile(path.join(root, "game-names.json"), JSON.stringify(gameNames), { mode: 0o600 });
+      };
+      const socialSettings = (): SocialSettings => ({
+        ready: state.data.preferences.socialReady === true, shareGame: state.data.preferences.shareGame !== false, notifyMessages: state.data.preferences.notifyMessages !== false,
+        inviteTips: state.data.preferences.inviteTips !== false, inviteKey: inviteKeys.includes(state.data.preferences.inviteKey || "") ? state.data.preferences.inviteKey! : inviteKeys[0],
+      });
+      const socialRequest = (action: string, body: unknown, options?: { timeout?: number; signal?: AbortSignal }) => {
+        if (!accounts.user) throw Error("Log in to Ember to continue.");
+        return accounts.request("social/" + action, body, options);
+      };
+      let shared = "", sharedAt = 0, sharing: Promise<unknown> | undefined;
+      const shareGames = (force = false) => {
+        if (!accounts.user || !socialSettings().ready || (!force && Date.now() - sharedAt < 600000)) return Promise.resolve();
+        return (sharing ??= (async () => {
+          sharedAt = Date.now();
+          let playtimes: ReturnType<typeof localPlaytimes> = {};
+          const account = await steamAccount();
+          for (const folder of account ? steamFolders() : []) {
+            const text = await readFile(path.join(folder, "userdata", account!, "config", "localconfig.vdf"), "utf8").catch(() => undefined);
+            if (text) { try { playtimes = localPlaytimes(text); } catch { /* Steam may be writing it. */ } break; }
+          }
+          await learnNames(Object.keys(playtimes).filter((id) => playtimes[id].minutes)).catch(() => {});
+          const games = playedGames({
+            library: library.data.games.map((g) => ({ appId: g.store === "steam" ? g.steamId : undefined, name: g.name, hidden: g.hidden, minutes: g.store === "steam" ? g.steam?.playtimeMinutes ?? 0 : g.seconds / 60, last: g.store === "steam" ? g.steam?.lastPlayed : g.lastPlayed ? Math.round(Date.parse(g.lastPlayed) / 1000) : undefined })),
+            playtimes, achievements: achievements.overview().games, hidden: hiddenApps(), names: Object.fromEntries(Object.keys(playtimes).map((id) => [id, appName(id) || ""])),
+          });
+          const days = dayLog.minutes(), next = accounts.sessionIdentity() + JSON.stringify([games, days]);
+          if (next !== shared) { await socialRequest("stats", { games, days }); shared = next; }
+        })().finally(() => { sharing = undefined; }));
+      };
+      const socialEvent = (event: SocialEvent) => {
+        if (win && !win.isDestroyed()) win.webContents.send("ember-social", event);
+        if (event.type === "request" || event.type === "accepted") notify(event.type === "request" ? event.name + " wants to be friends" : event.name + " accepted your friend request", "Open Friends in Ember.");
+        if (event.type !== "message" || event.message.sender === accounts.user?.id) return;
+        const name = event.name || "A friend";
+        if (event.message.kind === "invite" && !win.isFocused()) overlay.show([{ kind: "achievement", heading: "Game invite", title: name + " invited you to play", subtitle: event.message.meta.name + " · open Ember to join", tier: "medium", tierLabel: "" }]);
+        notify(name, describeMessage(event.message), event.with);
+      };
+      const notify = (title: string, body: string, chat?: number) => {
+        if (win.isDestroyed() || win.isFocused() || !socialSettings().notifyMessages || !Notification.isSupported()) return;
+        const notice = new Notification({ title, body, icon: path.join(__dirname, "ui/launcher.png") });
+        notice.on("click", () => { if (win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (chat) win.webContents.send("ember-social", { type: "open-chat", id: chat }); });
+        notice.show();
+      };
+      const social = new SocialClient({
+        identity: () => (accounts.user ? accounts.sessionIdentity() : undefined),
+        request: socialRequest,
+        presence: () => ({ game: current && socialSettings().shareGame && !(current.appId && hiddenApps().has(current.appId)) ? { name: current.name, ...(current.appId ? { appId: current.appId } : {}) } : null, away: powerMonitor.getSystemIdleTime() > 600 }),
+        onEvent: socialEvent,
+      });
+      stopSocial = async () => { await Promise.all([social.stop(), saveDays().catch(() => {})]); };
+      const portraits = new Map<string, string>();
+      const portrait = async (person: { id: number; avatar: number }) => {
+        if (!person.avatar) return;
+        const key = person.id + ":" + person.avatar;
+        if (!portraits.has(key)) portraits.set(key, (await socialRequest("image", { id: person.id, kind: "avatar" })).data || "");
+        return portraits.get(key) || undefined;
+      };
+      const sendInvite = async (id: number) => {
+        await checkLobby(true);
+        if (!current?.appId) throw Error("Start a Steam game before inviting friends.");
+        return socialRequest("send", { id, kind: "invite", invite: current });
+      };
+      const invites = new InviteWindow(__dirname, {
+        invite: sendInvite,
+        state: async () => {
+          void checkLobby().catch(() => {});
+          const { friends } = await socialRequest("friends", {});
+          return {
+            game: current, joinable: Boolean(current?.lobby || current?.server), connected: Boolean(await steamCredentials()) || Boolean(pretend),
+            friends: await Promise.all(friends.filter((f: any) => f.presence).map(async (f: any) => ({ id: f.id, name: f.name, away: f.presence.away, game: f.presence.game?.name, same: Boolean(current?.appId && f.presence.game?.appId === current.appId), image: await portrait(f).catch(() => undefined) }))),
+          };
+        },
+      });
+      /** Learns which lobby the player is in, using their own connected Steam account. */
+      const checkLobby = async (force = false) => {
+        const appId = current?.appId;
+        if (!appId || Date.now() - lobbyAt < (force ? 2000 : 9000)) return;
+        lobbyAt = Date.now();
+        const credentials = pretend ? undefined : await steamCredentials();
+        const found = pretend ? { lobby: pretend.lobby, host: pretend.host } : credentials ? currentLobby(await steamJson("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?" + new URLSearchParams({ key: credentials.key, steamids: credentials.steamId })).catch(() => undefined), appId) : {};
+        if (current?.appId !== appId) return;
+        current = { name: current.name, appId, ...found };
+        const lobby = current.lobby || current.server;
+        if (!lobby) { greeted = ""; return; }
+        if (greeted === lobby || !socialSettings().inviteTips || invites.open) return;
+        greeted = lobby;
+        const { friends } = await socialRequest("friends", {});
+        if (friends.some((f: any) => f.presence)) overlay.show([{ kind: "achievement", heading: "You’re in a lobby", title: `Press ${socialSettings().inviteKey} to invite friends`, subtitle: current.name, tier: "medium", tierLabel: "", quiet: true }]);
+      };
+      let shortcut = "";
+      const watchGame = async () => {
+        const appId = await runningSteamApp(), localId = [...running.keys()].at(-1), localGame = localId ? library.data.games.find((g) => g.id === localId) : undefined;
+        const name = appId ? pretend?.name || appName(appId) || "a game" : localGame && !localGame.hidden ? localGame.name : undefined;
+        if (name !== current?.name || appId !== current?.appId) { current = name ? { name, ...(appId ? { appId } : {}) } : undefined; lobbyAt = 0; greeted = ""; if (!current) invites.close(); }
+        // A gap longer than a few checks means the computer slept.
+        const elapsed = Date.now() - tickAt;
+        tickAt = Date.now();
+        if (current && elapsed < 30000 && !(appId && hiddenApps().has(appId))) { dayLog.add(elapsed / 1000); if (Date.now() - daysSaved > 60000) await saveDays().catch(() => {}); }
+        // The hotkey only exists while a game runs, so it never gets in other programs' way.
+        const wanted = current?.appId && accounts.user ? socialSettings().inviteKey : "";
+        if (wanted !== shortcut) {
+          if (shortcut) globalShortcut.unregister(shortcut);
+          shortcut = wanted && globalShortcut.register(wanted, () => invites.toggle()) ? wanted : "";
+        }
+        social.refresh();
+        if (current?.appId && accounts.user) await checkLobby();
+      };
       async function launch(id: string) {
         if(storageLocks.has(id))throw Error('Wait for this game to finish moving.');
         await accounts.require(true);
@@ -709,7 +874,7 @@ else
             const candidates=await detectedExecutables(roots,title);
             let file=candidates.length===1?candidates[0]:undefined;
             if(file&&!manual){const stamp=await executableStamp(file).catch(()=>undefined);const previous=stableInstalls.get(file);if(stamp)stableInstalls.set(file,stamp);if(!stamp||previous!==stamp)continue;}
-            if(!file&&manual){const choice=await dialog.showOpenDialog(win,{title:'Select the installed game executable (not Setup)',properties:['openFile'],defaultPath:roots[0],filters:[{name:'Game executable',extensions:process.platform==='win32'?['exe']:['app']}]});if(!choice.canceled)file=choice.filePaths[0];}
+            if(!file&&manual){const choice=await showOpen({title:'Select the installed game executable (not Setup)',properties:['openFile'],defaultPath:roots[0],filters:[{name:'Game executable',extensions:process.platform==='win32'?['exe']:['app']}]});if(!choice.canceled)file=choice.filePaths[0];}
             if(!file)continue;
             try{const g=await add(file,title,catalogId&&/^\d+$/.test(catalogId)?catalogId:undefined);if(g){job.installedGameId=g.id;job.installationState='ready';job.installationError=undefined;await state.save();changed();}}catch(e){if(manual)throw e;}
           }
@@ -730,14 +895,62 @@ else
         return sourceSync;
       }
       async function action(type: V2Action, p: any = {}) {
-        if(type==='displaySettings')return {reduceMotion:state.data.preferences.reduceMotion===true,highContrast:state.data.preferences.highContrast===true,notifyDownloads:state.data.preferences.notifyDownloads===true,notifyErrors:state.data.preferences.notifyErrors===true,announcementBadge:state.data.preferences.announcementBadge!==false};
+        if(type==='displaySettings')return {reduceMotion:state.data.preferences.reduceMotion===true,highContrast:state.data.preferences.highContrast===true,notifyDownloads:state.data.preferences.notifyDownloads===true,notifyErrors:state.data.preferences.notifyErrors===true,announcementBadge:state.data.preferences.announcementBadge!==false,...hearthState()};
         if(type==='accountStatus') { if(accounts.user)await accounts.require().catch(()=>{});else{const restored=await accounts.restore();if(restored.user)await downloads.resumeRecovered()}return accounts.status(); }
         if(type==='accountLogin'){const status=await accounts.login(p);await downloads.resumeRecovered();return status;}
         if(type==='accountRegister') return accounts.request('register',p);
         if(type==='accountForgotPassword') return accounts.request('forgot-password',p);
         if(type==='accountLogout') return accounts.logout();
         if(type==='accountConfigure') return accounts.configure(String(p.url));
+        // These work on the login screen too, so Ember can start in Hearth mode.
+        if(type==='hearthMode'){
+          for(const key of ['on','onStart','sounds'] as const)if(p[key]!==undefined&&typeof p[key]!=='boolean')throw Error('Invalid Hearth mode setting.');
+          if(p.onStart!==undefined)state.data.preferences.hearthOnStart=p.onStart;
+          if(p.sounds!==undefined)state.data.preferences.hearthSounds=p.sounds;
+          if(p.onStart!==undefined||p.sounds!==undefined)await state.save();
+          if(p.on!==undefined)setHearth(p.on);
+          return hearthState();
+        }
+        if(type==='hearthPower'){
+          if(p.action==='minimize'){win.minimize();return;}
+          if(p.action==='quit'){setImmediate(()=>app.quit());return;}
+          if(!['sleep','restart','shutdown'].includes(p.action))throw Error('Unknown power option.');
+          if(p.action!=='sleep'&&(running.size||installing))throw Error('Close the running game or installer first.');
+          // Isolated test runs must never touch the computer's power state.
+          if(process.env.EMBER_DATA_DIR)return {simulated:p.action};
+          if(p.action!=='sleep')await downloads.pauseForUpdate();
+          return runPower(p.action);
+        }
+        if(type==='social'){
+          if(!/^[a-zA-Z]{2,20}$/.test(String(p.action))||p.action==='poll'||p.action==='stats')throw Error('Unknown social action.');
+          if(p.action==='send'&&p.body?.kind==='invite')return sendInvite(Number(p.body.id));
+          return socialRequest(p.action,p.body||{});
+        }
+        if(type==='socialSettings'){
+          for(const [key,saved] of [['ready','socialReady'],['shareGame','shareGame'],['notifyMessages','notifyMessages'],['inviteTips','inviteTips']] as const)
+            if(p[key]!==undefined){if(typeof p[key]!=='boolean')throw Error('Invalid social setting.');state.data.preferences[saved]=p[key];}
+          if(p.inviteKey!==undefined){if(!inviteKeys.includes(p.inviteKey))throw Error('Choose a listed shortcut.');state.data.preferences.inviteKey=p.inviteKey;}
+          if(Object.keys(p).length){await state.save();void watchGame().catch(()=>{});}
+          return socialSettings();
+        }
+        if(type==='currentGame')return current;
+        if(type==='shareGames')return shareGames(true);
         await accounts.require();
+        if(type==='openInvites'){if(!current?.appId)throw Error('Start a Steam game before inviting friends.');return invites.show();}
+        if(type==='joinInvite'){
+          const link=joinLink(p.invite);
+          if(process.env.EMBER_DATA_DIR)return {link};
+          await shell.openExternal(link);return {link};
+        }
+        if(type==='saveChatFile'){
+          const file=await socialRequest('file',{id:Number(p.id)}),name=path.basename(String(file.name));
+          let target:string|undefined;
+          if(hearth){const folder=await showOpen({title:'Choose where to save '+name,properties:['openDirectory']});if(!folder.canceled)target=path.join(folder.filePaths[0],name);}
+          else{const choice=await dialog.showSaveDialog(win,{title:'Save file',defaultPath:path.join(app.getPath('downloads'),name)});if(!choice.canceled)target=choice.filePath;}
+          if(!target)return {};
+          if(hearth&&await stat(target).then(()=>true,()=>false)&&!await confirm('Replace this file?',name+' already exists there.','Replace'))return {};
+          await writeFile(target,Buffer.from(file.data,'base64'));return {saved:target};
+        }
         if(type==='launcherUpdateStatus'){await describeRelease();return launcherUpdates.status();}
         if(type==='previewLauncherUpdate'){
           await accounts.require(true);if(accounts.user?.role!=='admin')throw Error('Administrator access required.');
@@ -775,7 +988,7 @@ else
                 const local=await saveVersions.importCloud(r.payload);return {message:'Cloud revision '+r.revision+' saved as a local backup. Choose Restore this version to apply it.',...local};
               }
               if(!['backup','upload','restore'].includes(p.mode))throw Error('Choose a save operation.');
-              const selected=await dialog.showOpenDialog(win,{title:(p.mode==='restore'?'Choose the current save folder to replace for ':'Choose the save-data folder for ')+game.name,properties:['openDirectory']});assertSession();if(selected.canceled)return {message:'Canceled.'};
+              const selected=await showOpen({title:(p.mode==='restore'?'Choose the current save folder to replace for ':'Choose the save-data folder for ')+game.name,properties:['openDirectory']});assertSession();if(selected.canceled)return {message:'Canceled.'};
               if(p.mode==='restore'){
                 if(!await confirm('Restore this save version?',game.name+'\nCurrent saves will be backed up first. Close the game before continuing.'))return {message:'Canceled.'};
                 assertSession();const result=await saveVersions.restore(String(p.version),key,game.name,selected.filePaths[0]);return {message:'Save version restored. Previous saves are preserved in the backup list and at '+result.rollback,...result};
@@ -797,8 +1010,7 @@ else
  await accounts.require(true);
  const originalSession=accounts.sessionIdentity();
  if(!['upload','restore'].includes(p.mode))throw Error('Choose backup or restore.');
- const choice=await dialog.showMessageBox(win,{type:'question',buttons:['Cancel',p.mode==='upload'?'Back up':'Restore'],defaultId:0,cancelId:0,message:p.mode==='upload'?'Replace this account’s cloud backup with this computer’s library preferences?':'Merge cloud preferences? Matching games will use cloud favorites, collections and play status.'});
- if(choice.response!==1)return {message:'Canceled.'};
+ if(!await confirm(p.mode==='upload'?'Replace this account’s cloud backup?':'Merge cloud preferences?',p.mode==='upload'?'It will be replaced with this computer’s library preferences.':'Matching games will use cloud favorites, collections and play status.',p.mode==='upload'?'Back up':'Restore'))return {message:'Canceled.'};
  if(originalSession!==accounts.sessionIdentity()||!accounts.user)throw Error('Account changed. Try again.');
  const identity=accounts.sessionIdentity();
  const result=await accounts.request('library',p.mode==='upload'?{entries:cloudGames(library.data.games)}:undefined);
@@ -817,7 +1029,7 @@ else
           case 'gameArtwork': {
             const game=find(p.id);if(!['choose','reset'].includes(p.action))throw Error('Choose a cover action.');
             if(p.action==='reset'){await library.mutate(d=>{d.games.find(g=>g.id===game.id)!.customArtwork=undefined});return}
-            const choice=await dialog.showOpenDialog(win,{title:'Choose a game cover',properties:['openFile'],filters:[{name:'Cover image',extensions:['png','jpg','jpeg','webp']}]});if(choice.canceled)return;
+            const choice=await showOpen({title:'Choose a game cover',properties:['openFile'],filters:[{name:'Cover image',extensions:['png','jpg','jpeg','webp']}]});if(choice.canceled)return;
             const file=choice.filePaths[0];if((await stat(file)).size>20*1024*1024)throw Error('Use an image smaller than 20 MB.');const image=nativeImage.createFromPath(file);if(image.isEmpty())throw Error('The image could not be read.');const size=image.getSize(),scale=Math.min(1,2000/Math.max(size.width,size.height));const bytes=(scale<1?image.resize({width:Math.max(1,Math.round(size.width*scale)),height:Math.max(1,Math.round(size.height*scale))}):image).toPNG();const name='custom-'+randomUUID()+'.png';await mkdir(art,{recursive:true});await writeFile(path.join(art,name),bytes,{mode:0o600});await library.mutate(d=>{d.games.find(g=>g.id===game.id)!.customArtwork='ember-art://library/'+name});return;
           }
           case 'storage': {
@@ -829,13 +1041,13 @@ else
           case 'backupSaves': {
             const game=find(p.id);if(running.has(game.id)||storageLocks.has(game.id)||installing)throw Error('Close the game and finish installation/save operations first.');
             storageLocks.add(game.id);installing=true;
-            try{const selected=await dialog.showOpenDialog(win,{title:'Choose the save-data folder for '+game.name,properties:['openDirectory']});if(selected.canceled)return;
+            try{const selected=await showOpen({title:'Choose the save-data folder for '+game.name,properties:['openDirectory']});if(selected.canceled)return;
             const backup=await saveVersions.snapshot(cloudKey(game),game.name,selected.filePaths[0]);const directory=path.join(backup.directory,'files');shell.showItemInFolder(directory);return {directory,version:backup.id};
             }finally{storageLocks.delete(game.id);installing=false;changed()}
           }
           case 'moveGame': {
             const game=find(p.id);if(running.has(game.id)||storageLocks.has(game.id)||installing)throw Error('Close the game and wait for other installation operations first.');if(game.managed?.method!=='zip')throw Error('Only Ember-managed archive installations can move here. Use the original installer for this game.');
-            const source=await managedMoveSource(game.managed.directory,game.executable),choice=await dialog.showOpenDialog(win,{title:'Choose the destination drive or folder for '+game.name,properties:['openDirectory','createDirectory']});if(choice.canceled)return;
+            const source=await managedMoveSource(game.managed.directory,game.executable),choice=await showOpen({title:'Choose the destination drive or folder for '+game.name,properties:['openDirectory','createDirectory']});if(choice.canceled)return;
             const target=path.join(await realpath(choice.filePaths[0]),path.basename(source.actual));if(!await confirm('Move '+game.name+'?',source.actual+'\n→ '+target+'\nThe copy is verified before Ember updates the library and removes the original.'))return;
             storageLocks.add(game.id);installing=true;
             try{await verifiedFolderCopy(source.actual,target);await retargetMoveMarker(target,target);const executable=path.join(target,source.relative);await nativeTarget(executable);await library.mutate(d=>{const g=d.games.find(g=>g.id===game.id)!;g.executable=executable;g.managed={...g.managed!,directory:target};g.lastLaunchError=undefined});
@@ -855,12 +1067,13 @@ else
               message,
               launcherUpdate:launcherUpdates.status(),
               achievementsRevision: achievements.currentRevision,
+              ...hearthState(),
             };
           }
           case "detectInstall":
             return detectInstallation(p.id,true);
           case "importSteam": {
-            const r = await dialog.showOpenDialog(win, {
+            const r = await showOpen({
               title: "Choose Steam folder containing steamapps",
               properties: ["openDirectory"],
               defaultPath: defaultSteam,
@@ -914,6 +1127,20 @@ else
             return gameDetail(appId(p.id));
           case "achievements":
             return achievements.detail(appId(p.id), p.force === true);
+          case "gameNews": {
+            const wanted = new Set((Array.isArray(p.ids) ? p.ids : []).slice(0, 10).map(appId));
+            return news.read(library.data.games.flatMap((g) => (g.steamId && wanted.delete(g.steamId) ? [{ appId: g.steamId, name: g.name }] : [])));
+          }
+          case "hearthFiles": {
+            const prompt = prompts.get(String(p.prompt));
+            // Folders are only readable while Ember itself has asked for one.
+            if (!prompt?.browse) throw Error("No file is being chosen.");
+            return listFolder(p.path ? String(p.path) : undefined, prompt.extensions, [...(["desktop", "documents", "downloads"] as const).map((name) => ({ name: name[0].toUpperCase() + name.slice(1), path: app.getPath(name) })), { name: "Steam", path: defaultSteam }, { name: "Program Files", path: process.env.ProgramFiles || "/Applications" }]);
+          }
+          case "hearthImage": {
+            const any = p.any === true, choice = await showOpen(any ? { title: "Choose a file", properties: ["openFile"] } : { title: "Choose an image", properties: ["openFile"], filters: [{ name: "Images", extensions: imageExtensions }] });
+            return choice.canceled ? undefined : readAttachment(choice.filePaths[0], any);
+          }
           case "achievementOverview":
             return achievements.overview();
           case "achievementSettings": {
@@ -1012,7 +1239,7 @@ else
               if(matches.length!==1)throw Error(matches.length?'Several executables found. Choose the game executable.':'No game executable found. Choose its installed executable manually.');
               executable=matches[0];
             }else{
-              const selected=await dialog.showOpenDialog(win,{title:'Choose the installed game executable (not its installer)',properties:process.platform==='darwin'?['openFile','openDirectory']:['openFile'],filters:process.platform==='win32'?[{name:'Windows game',extensions:['exe']}]:undefined});
+              const selected=await showOpen({title:'Choose the installed game executable (not its installer)',properties:process.platform==='darwin'?['openFile','openDirectory']:['openFile'],filters:process.platform==='win32'?[{name:'Windows game',extensions:['exe']}]:undefined});
               if(!selected.canceled)executable=selected.filePaths[0];
             }
             if(executable){
@@ -1095,7 +1322,7 @@ else
             return;
           }
           case "importSourceFile": {
-            const selected = await dialog.showOpenDialog(win,{title:'Import source catalogs',properties:['openFile','multiSelections'],filters:[{name:'JSON catalogs',extensions:['json']}]});
+            const selected = await showOpen({title:'Import source catalogs',properties:['openFile','multiSelections'],filters:[{name:'JSON catalogs',extensions:['json']}]});
             if(selected.canceled) return;
             const imported = [];
             for(const file of selected.filePaths) {
@@ -1161,7 +1388,7 @@ else
               if (!packageMatches(pkg, meta.origin?undefined:meta.appId, meta.title)) throw Error("Package does not match this game.");
               pkg.steamAppId = meta.appId;
             }
-            const r = await dialog.showOpenDialog(win, {
+            const r = await showOpen({
               title: "Choose download folder",
               properties: ["openDirectory", "createDirectory"],
             });
@@ -1265,7 +1492,7 @@ else
             return;
           }
           case "offlineInstaller": {
-            const r = await dialog.showOpenDialog(win, {
+            const r = await showOpen({
               title: "Choose a native installer",
               properties: ["openFile"],
               filters: [
@@ -1307,10 +1534,26 @@ else
         try {
           return await action(type, p);
         } finally {
-          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest'].includes(type)) changed();
+          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames'].includes(type)) changed();
         }
       });
+      ipcMain.handle("ember-prompt-reply", (event, id, value) => {
+        if (win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame) answerPrompt(String(id), value);
+      });
+      const hearthState = () => ({ hearth, hearthOnStart: state.data.preferences.hearthOnStart === true, hearthSounds: state.data.preferences.hearthSounds !== false });
+      let fitWindow = () => {};
+      function setHearth(on: boolean) {
+        if (hearth === on || !win || win.isDestroyed()) return;
+        hearth = on;
+        if (!on) cancelPrompts();
+        // Automated checks use a normal window so they don't take over the screen.
+        if (!process.env.EMBER_HEARTH_WINDOWED) win.setFullScreen(on);
+        if (on) { win.show(); win.focus(); }
+        fitWindow();
+        changed();
+      }
       function createWindow() {
+        hearth = false;
         win = new BrowserWindow({
           width: 1400,
           height: 920,
@@ -1325,10 +1568,13 @@ else
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
+            // Hearth mode's start-up and interface sounds follow controller input.
+            autoplayPolicy: "no-user-gesture-required",
           },
         });
         const fitDisplay=()=>{
           if(win.isDestroyed()||win.webContents.isDestroyed())return;
+          if(hearth){const {width,height}=win.getContentBounds();win.webContents.setZoomFactor(hearthZoom(width,height,state.data.preferences.uiZoom));return;}
           const display=screen.getDisplayMatching(win.getBounds());
           const width=Math.min(win.getContentBounds().width,display.workAreaSize.width);
           win.webContents.setZoomFactor(displayZoom(width,state.data.preferences.uiZoom));
@@ -1340,12 +1586,18 @@ else
           fitDisplay();void state.save().catch(report);
         });
         // The pop-up window must never keep Ember alive after its main window closes.
-        win.on('closed',()=>overlay.close());
+        win.on('closed',()=>{overlay.close();invites.close();cancelPrompts();});
+        fitWindow=fitDisplay;
+        win.on('leave-full-screen',()=>{if(!process.env.EMBER_HEARTH_WINDOWED)setHearth(false);});
+        // F11 would otherwise only stretch the desktop layout.
+        win.webContents.on('before-input-event',(event,input)=>{if(input.type==='keyDown'&&input.key==='F11'&&!input.isAutoRepeat){event.preventDefault();setHearth(!hearth);}});
+        win.webContents.on('did-start-loading',cancelPrompts);
         win.on('resize',fitDisplay);win.on('move',fitDisplay);
         win.webContents.on('did-finish-load',fitDisplay);
         win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         win.webContents.on("will-navigate", (e) => e.preventDefault());
         void win.loadFile(path.join(__dirname, "ui/index.html"));
+        if(state.data.preferences.hearthOnStart)win.webContents.once('did-finish-load',()=>setHearth(true));
         win.on("close", (e) => {
           if(!quitting && tray){e.preventDefault();win.hide();return;}
           if (!quitting && (running.size || installing)) {
@@ -1380,6 +1632,13 @@ else
       achievementPoll.unref();
       const registerPoll = setInterval(registerGames, 30 * 60000);
       registerPoll.unref();
+      void social.run();
+      let watching = false;
+      const gamePoll = setInterval(() => { if (watching) return; watching = true; void watchGame().catch(() => {}).finally(() => { watching = false; }); }, process.env.EMBER_DATA_DIR ? 1000 : 6000);
+      gamePoll.unref();
+      const sharePoll = setInterval(() => void shareGames().catch(() => {}), 60000);
+      sharePoll.unref();
+      app.on("will-quit", () => globalShortcut.unregisterAll());
       let asking = false;
       const onlinePoll = setInterval(() => {
         if (asking || !state.data.ownership.steamId) return;
@@ -1413,7 +1672,7 @@ app.on("before-quit", (e) => {
     quitting = true;
     closeOverlay();
     void (async()=>{
-      try {await downloads.shutdown();}
+      try {await Promise.all([downloads.shutdown(),stopSocial()]);}
       catch(e) {console.error('Download shutdown failed:',e);}
       finally {app.quit();}
     })();

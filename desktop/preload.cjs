@@ -15,7 +15,7 @@ const actions = new Set([
   "catalog",
   "detail",
   "detectInstall",
-  "achievements", "achievementOverview", "achievementSettings", "achievementTest",
+  "achievements", "achievementOverview", "achievementSettings", "achievementTest", "gameNews", "hearthMode", "hearthPower", "hearthFiles", "hearthImage", "social", "socialSettings", "saveChatFile", "currentGame", "joinInvite", "openInvites", "shareGames",
   "rankings",
   "saveGame",
   "removeGame",
@@ -43,6 +43,17 @@ contextBridge.exposeInMainWorld("ember2", {
       return Promise.reject(new Error("Unsupported action"));
     return ipcRenderer.invoke("ember2", action, payload);
   },
+  onPrompt: (callback) => {
+    const listener = (_event, prompt) => callback(prompt);
+    ipcRenderer.on("ember-prompt", listener);
+    return () => ipcRenderer.removeListener("ember-prompt", listener);
+  },
+  onSocial: (callback) => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on("ember-social", listener);
+    return () => ipcRenderer.removeListener("ember-social", listener);
+  },
+  answerPrompt: (id, value) => ipcRenderer.invoke("ember-prompt-reply", id, value),
   subscribe: (callback) => {
     const listener = () => callback();
     ipcRenderer.on("changed", listener);

@@ -1,4 +1,4 @@
-import { ApiError } from "./service.mjs";
+import { ApiError } from "./errors.mjs";
 export const feedbackLabels = [
   "Open",
   "In the Works",
@@ -22,9 +22,16 @@ export function feedbackInput(p, post = false) {
   const images = p.images || [];
   if (!Array.isArray(images) || images.length > 3)
     throw new ApiError(400, "Attach up to three images.");
-  for (const image of images) {
-    if (typeof image !== "string" || image.length > 710000)
-      throw new ApiError(400, "Each image must be at most 512 KB.");
+  for (const image of images) imageData(image);
+  if (!body && !images.length)
+    throw new ApiError(400, "Write a message or attach an image.");
+  return { title, body, images };
+}
+/** Checks that a data URL really is a picture of an allowed size. */
+export function imageData(image, limit = 512 * 1024) {
+    const size = Math.round(limit / 1024) + " KB";
+    if (typeof image !== "string" || image.length > limit * 1.36)
+      throw new ApiError(400, "Each image must be at most " + size + ".");
     const match = image.match(
       /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/,
     );
@@ -42,12 +49,8 @@ export function feedbackInput(p, post = false) {
               bytes.subarray(8, 12).toString() === "WEBP";
     if (
       !valid ||
-      bytes.length > 512 * 1024 ||
+      bytes.length > limit ||
       bytes.toString("base64") !== match[2]
     )
-      throw new ApiError(400, "Invalid image or image larger than 512 KB.");
-  }
-  if (!body && !images.length)
-    throw new ApiError(400, "Write a message or attach an image.");
-  return { title, body, images };
+      throw new ApiError(400, "Invalid image or image larger than " + size + ".");
 }

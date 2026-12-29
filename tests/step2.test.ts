@@ -158,6 +158,7 @@ test("review summaries accept new Steam envelopes and cached metadata backfills 
     releaseDate: "",
     content: "allowed",
     updated: new Date().toISOString(),
+    controller: "none",
     artworkVersion: 1,
   };
   let requests = 0;

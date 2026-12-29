@@ -18,6 +18,8 @@ import {useArtworkTheme} from './useArtworkTheme';
 import { belongsInLibrary } from "./library-membership";
 import { ScreenshotGallery } from "./ScreenshotGallery";
 import { Icon, type IconName } from "./icons";
+import { HearthLayer, HearthPreferences } from "./Hearth";
+import { GuideMenu, HearthHome, PadBadge } from "./HearthHome";
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import type { Game } from "./types";
@@ -32,11 +34,17 @@ import { quality } from "./recommendations";
 import { homeSelection } from "./home";
 import { GameCover } from "./GameCover";
 import { steamCoverSources } from "./steam-covers";
+import { UsersPage, FriendsPage, SocialPreferences } from "./SocialPages";
+import { ProfilePage } from "./Profile";
+import { ChatWindow } from "./Chat";
+import { Avatar, profileTheme, useSocial } from "./people";
 import "./ember.css";
+import "./social.css";
 const navigation = [
   ["", ["Home"]],
   ["Library", ["Library", "Steam Library", "Achievements"]],
   ["Discover", ["All Games", "Coming Soon", "Top Sellers"]],
+  ["Social", ["Users", "Friends"]],
   ["Ember", ["Downloads", "Feedback", "Settings"]],
 ] as const;
 const icons: Record<string, IconName> = {
@@ -47,11 +55,16 @@ const icons: Record<string, IconName> = {
   "All Games": "compass",
   "Coming Soon": "calendar",
   "Top Sellers": "trending",
+  Users: "users",
+  Friends: "friends",
   Downloads: "download",
   Feedback: "message",
   Settings: "settings",
 };
+/** Pages where the game search in the top bar would only get in the way. */
+const ownSearch = ["Settings", "Downloads", "Users", "Friends", "Profile"];
 const compact = (n: number) => n.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const statusFilters = [["all", "All games"], ["installed", "Installed"], ["favorite", "Favorites"], ["controller", "Controller support"], ["uninstalled", "Not installed"], ["owned", "Owned"], ["saved", "Saved"], ["playing", "Playing"], ["finished", "Finished"], ["backlog", "Backlog"], ["hidden", "Hidden"]];
 const percent = (m?: CatalogGame) =>
   m?.reviews?.total ? Math.round((m.reviews.positive / m.reviews.total) * 100) : undefined;
 const relativeDay = (ms: number) => {
@@ -125,10 +138,23 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     [reviewCount, setReviewCount] = useState(0),
     [year, setYear] = useState("all"),
     [rankLimit, setRankLimit] = useState(20),
-    [showFilters, setShowFilters] = useState(false);
+    [showFilters, setShowFilters] = useState(false),
+    [guide, setGuide] = useState(false),
+    [starting, setStarting] = useState<string>();
   const mainRef = useRef<HTMLElement>(null);
+  const social = useSocial(), [profileId, setProfileId] = useState(user.id), [profileFrom, setProfileFrom] = useState(""), [profileAccent, setProfileAccent] = useState("");
+  const [chats, setChats] = useState<number[]>([]), [activeChat, setActiveChat] = useState(0), [chatShown, setChatShown] = useState(false);
+  const openChat = useCallback((id: number) => { setChats((old) => (old.includes(id) ? old : [...old, id])); setActiveChat(id); setChatShown(true); }, []);
+  const closeChat = (id: number) => { const rest = chats.filter((n) => n !== id); setChats(rest); if (activeChat === id) setActiveChat(rest.at(-1) || 0); if (!rest.length) setChatShown(false); };
+  // An invitation opens its chat by itself, so Play Game is one click away.
+  useEffect(() => window.ember2.onSocial((event) => {
+    if (event.type === "open-chat") openChat(event.id);
+    else if (event.type === "message" && event.message.kind === "invite" && event.message.sender === event.with) openChat(event.with);
+  }), [openChat]);
+  const me = social.data?.me || { id: user.id, name: user.displayName || user.username, role: user.role, avatar: 0, accent: "" };
+  const socialCount = (social.data?.incoming.length || 0) + (social.data?.friends.reduce((sum, f) => sum + f.unread, 0) || 0);
   // Every page and game opens at the top, not at the previous page's scroll position.
-  useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [page, detail]);
+  useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [page, detail, profileId]);
   const latestSnapshot = useRef<V2Snapshot | undefined>(undefined);
   const refreshTask = useRef<Promise<void> | undefined>(undefined);
   const refresh = useCallback(() => {
@@ -146,6 +172,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       setError("");
       try {
         const result = await window.ember2.call(action, p);
+        if (action === "launch" && latestSnapshot.current?.hearth) setStarting(p.id);
         await refresh();
         return result;
       } catch (e) {
@@ -241,6 +268,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   }, [page, query, page==='Coming Soon'?snap?.state.charts?.coming?.updated:undefined]);
   const navigate = (next: string) => {
     if(next==='Updates')setUpdatesVisit(n=>n+1);
+    if(next==="Profile"){setProfileId(user.id);setProfileFrom("");}
     setPage(next);
     setDetail(undefined);
     setSearch("");
@@ -254,6 +282,26 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     setShowFilters(false);
     setError("");
   };
+  const openProfile = (id: number) => {
+    const from = page === "Profile" ? profileFrom : ["Users", "Friends"].includes(page) ? page : "";
+    navigate("Profile"); setProfileId(id); setProfileFrom(from);
+  };
+  useEffect(() => {
+    if (!starting) return;
+    // The game takes over the screen; until then, show that something is happening.
+    const clear = () => setStarting(undefined), timer = setTimeout(clear, 8000);
+    window.addEventListener("blur", clear);
+    return () => { clearTimeout(timer); window.removeEventListener("blur", clear); };
+  }, [starting]);
+  const hearthBack = useRef(() => {});
+  hearthBack.current = () => { if (detail) setDetail(undefined); else if (page !== "Home") navigate(page === "Profile" && profileFrom ? profileFrom : "Home"); };
+  useEffect(() => {
+    if (!snap?.hearth) { setGuide(false); return; }
+    const back = () => hearthBack.current(), menu = (event: Event) => { event.preventDefault(); setGuide(true); };
+    window.addEventListener("hearth-back", back);
+    window.addEventListener("hearth-menu", menu);
+    return () => { window.removeEventListener("hearth-back", back); window.removeEventListener("hearth-menu", menu); };
+  }, [snap?.hearth]);
   const filteredDiscovery=filter!=='all'||genre!=='all'||platform!=='all'||rating>0||reviewCount>0||year!=='all';
   const home=useMemo(()=>{if(!snap)return;const hidden=new Set(snap.games.filter(g=>g.hidden).flatMap(g=>[g.steamId,g.catalogId].filter(Boolean)));const catalog=Object.fromEntries(Object.entries(snap.state.catalog).filter(([id,game])=>!hidden.has(id)&&!hidden.has(game.steamAppId||game.appId)));return homeSelection(snap.games.filter(g=>!g.hidden),catalog,snap.state.preferences,snap.state.visits,snap.running)},[snap]);
   const gamesByCatalog=useMemo(()=>{
@@ -285,6 +333,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       </div>
     );
   const { state, games } = snap,
+    hearth = snap.hearth === true,
     installed = games.filter((g) => g.installed),
     steamOwned = games.filter((g) => g.store === "steam" && g.owned),
     local = games.filter((g) => g.store === "local"),
@@ -365,11 +414,12 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     const badge = g ? (g.installed ? "Installed" : g.saved && !g.owned ? "Saved" : "") : m?.comingSoon && page !== "Coming Soon" ? "Coming soon" : "";
     const lastPlayed = g ? last(g) : 0;
     return (
-      <article className="v2-card" key={id} onContextMenu={e => { e.preventDefault(); setContext({ game: g, meta: m, id, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 260)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 380)) }); }}>
+      <article className="v2-card" key={id} data-nav-id={id} onContextMenu={e => { e.preventDefault(); setContext({ game: g, meta: m, id, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 260)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 380)) }); }}>
         <button className="card-open" onClick={() => open(id)}>
           <div className="card-image">
             <GameCover key={id + ":" + (m?.updated || "")} sources={[g?.customArtwork, m?.portrait, ...steamCoverSources(g?.steamId || m?.steamAppId || m?.appId, g?.artwork), m?.cover]} title={g?.name || m?.title || "Game"} />
             {rank && <b className="rank">{rank}</b>}
+            {hearth && <PadBadge meta={m} />}
             {badge && <span className={"card-status " + badge.toLowerCase().replace(/ /g, "-")}>{badge}</span>}
           </div>
           <span className="card-text">
@@ -396,6 +446,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     if (genre !== "all" && !m?.genres.includes(genre)) return false;
     if (filter === "hidden" ? !g?.hidden : g?.hidden) return false;
     if (filter === "favorite" && !g?.favorite) return false;
+    if (filter === "controller" && !["full", "partial"].includes(m?.controller || "")) return false;
     if (["backlog", "playing", "finished"].includes(filter) && (!g || (g.playStatus || "backlog") !== filter)) return false;
     if (collection !== "all" && !g?.collections?.includes(collection)) return false;
     if (platform !== "all" && !m?.platforms.includes(platform as any)) return false;
@@ -431,18 +482,15 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   const toolbar = (
     <div className="toolbar">
       <div className="toolbar-row">
-        <select aria-label="Library status" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="all">All games</option>
-          <option value="installed">Installed</option>
-          <option value="uninstalled">Not installed</option>
-          <option value="owned">Owned</option>
-          <option value="saved">Saved</option>
-          <option value="favorite">Favorites</option>
-          <option value="playing">Playing</option>
-          <option value="finished">Finished</option>
-          <option value="backlog">Backlog</option>
-          <option value="hidden">Hidden</option>
-        </select>
+        {hearth ? (
+          <div className="hearth-tabs filters" role="tablist" aria-label="Library status" data-nav-tabs="">
+            {statusFilters.map(([value, label]) => <button key={value} role="tab" aria-selected={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
+          </div>
+        ) : (
+          <select aria-label="Library status" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {statusFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        )}
         {libraryPage && collections.length > 0 && (
           <select className="collection-filter" aria-label="Collection" value={collection} onChange={e => setCollection(e.target.value)}>
             <option value="all">All collections</option>
@@ -511,6 +559,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     ["Playtime", game ? playLabel(game) : "—"],
     ["Last played", !game ? "—" : last(game) ? relativeDay(last(game)) : playedSeconds(game) > 0 || (game.store === "steam" && game.steam?.playtimeMinutes === undefined) ? "Unknown" : "Never"],
     ["Reviews", selectedMeta?.reviews?.total ? <><span>{percent(selectedMeta)}% positive</span><small>{selectedMeta.reviews.summary} · {selectedMeta.reviews.total.toLocaleString()} on {selectedMeta.reviewsSource || "Steam"}</small></> : selectedMeta?.reviews?.total === 0 ? "No reviews yet" : "Unavailable"],
+    ["Controller", selectedMeta?.controller ? { full: "Full support", partial: "Partial support", none: "Not listed" }[selectedMeta.controller] : "Unknown"],
     ["Steam Deck", game ? deckLabel(game) : "Unknown"],
     ["Released", selectedMeta?.releaseDate || "Unknown"],
     ["Developer", selectedMeta?.developers.join(", ") || "Unknown"],
@@ -518,8 +567,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     ["Platforms", selectedMeta?.platforms.map(p => p === "mac" ? "macOS" : "Windows").join(", ") || (game?.store === "local" ? "This computer" : "Unknown")],
   ] : [];
   return (
-    <div className={"v2-app " + (collapsed ? "compact" : "")} style={{ "--theme": theme } as React.CSSProperties}>
-      <aside className="v2-sidebar">
+    <div className={"v2-app " + (hearth ? "hearth" : collapsed ? "compact" : "")} style={{ "--theme": theme, ...(page === "Profile" && !detail ? profileTheme(profileAccent) : {}) } as React.CSSProperties}>
+      {!hearth && <aside className="v2-sidebar">
         <div className="sidebar-head">
           <button className="brand" onClick={() => navigate("Home")} aria-label="Ember home">
             <img src="./launcher.png" alt="" />
@@ -538,6 +587,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                   <Icon name={icons[item]} />
                   {!collapsed && <span className="nav-label">{item}</span>}
                   {item === "Downloads" && activeDownloads > 0 && <em>{activeDownloads}</em>}
+                  {item === "Friends" && socialCount > 0 && <em title="Requests and unread messages">{socialCount}</em>}
                 </button>
               ))}
             </nav>
@@ -562,23 +612,25 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             {snap?.state.preferences.announcementBadge !== false && unreadUpdates && <span className="updates-unread" role="status" aria-label="Unread announcements" />}
           </button>
           <div className="account-row">
-            <span className="avatar" aria-hidden="true">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</span>
-            {!collapsed && <span className="account-name"><strong>{user.displayName || user.username}</strong>{user.role === "admin" && <small>Administrator</small>}</span>}
+            <button className={"account-link" + (page === "Profile" && profileId === user.id && !detail ? " selected" : "")} title="Your profile" aria-label="Your profile" onClick={() => navigate("Profile")}>
+              <Avatar person={me} size={30} />
+              {!collapsed && <span className="account-name"><strong>{user.displayName || user.username}</strong>{user.role === "admin" && <small>Administrator</small>}</span>}
+            </button>
             <button className="icon-button" title="Log out" aria-label="Log out" onClick={logout}><Icon name="logout" /></button>
           </div>
         </div>
-      </aside>
+      </aside>}
       <main className="v2-main" ref={mainRef}>
-        <header className="v2-topbar">
-          {detail && <button className="ghost back" onClick={() => setDetail(undefined)}><Icon name="back" />Back</button>}
-          <label className="search" hidden={["Settings", "Downloads"].includes(page) && !detail}>
+        <header className="v2-topbar" data-nav-last="">
+          {detail && !hearth && <button className="ghost back" onClick={() => setDetail(undefined)}><Icon name="back" />Back</button>}
+          <label className="search" hidden={ownSearch.includes(page) && !detail}>
             <Icon name="search" size={16} />
             <input
               aria-label="Search games"
               ref={searchInput}
               list="recent-game-searches"
               onKeyDown={e => { if (e.key === "Enter") void call("rememberSearch", { query: search }); if (e.key === "Escape" && search) { e.stopPropagation(); setSearch(""); } }}
-              hidden={["Settings", "Downloads"].includes(page) && !detail}
+              hidden={ownSearch.includes(page) && !detail}
               placeholder="Search games"
               value={search}
               onChange={(e) => {
@@ -590,7 +642,14 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
           </label>
           <span className="toolbar-spacer" />
           {snap.launcherUpdate?.release && <button className="launcher-update-available" onClick={() => setUpdateDialog(true)}>Update available</button>}
-          <button onClick={() => void call("addGame")}><Icon name="plus" size={16} />Add game</button>
+          {hearth ? <>
+            <button className="icon-button" title="Updates" aria-label="Updates" onClick={() => navigate("Updates")}><Icon name="bell" />{state.preferences.announcementBadge !== false && unreadUpdates && <span className="updates-unread" role="status" aria-label="Unread announcements" />}</button>
+            <time>{new Date(clock).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+            <button className="icon-button" title="Your profile" aria-label="Your profile" onClick={() => navigate("Profile")}><Avatar person={me} size={30} /></button>
+          </> : <>
+            <button className="icon-button" title="Hearth mode (F11)" aria-label="Open Hearth mode" onClick={() => void call("hearthMode", { on: true })}><Icon name="controller" /></button>
+            <button onClick={() => void call("addGame")}><Icon name="plus" size={16} />Add game</button>
+          </>}
         </header>
         {updateDialog && snap.launcherUpdate?.release && <LauncherUpdateDialog state={snap.launcherUpdate} onClose={() => setUpdateDialog(false)} />}
         {error && (
@@ -599,7 +658,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             <button className="icon-button" aria-label="Dismiss" title="Dismiss" onClick={() => setError("")}><Icon name="x" size={16} /></button>
           </div>
         )}
-        <div className={"v2-page" + (detail ? " is-detail" : "")} key={detail || page}>
+        <div className={"v2-page" + (detail ? " is-detail" : "")} key={detail || (page === "Profile" ? "profile-" + profileId : page)} data-page={detail || (page === "Profile" ? "profile-" + profileId : page)}>
           {detail ? (
             <>
               <section className={"detail-hero" + (detailArt ? "" : " no-art")}>
@@ -641,7 +700,14 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                 </aside>
               </div>
             </>
-          ) : page === "Feedback" ? <Feedback admin={user.role === "admin"} /> : page === "Updates" ? <Updates admin={user.role === "admin"} onRead={readAnnouncements} refreshSignal={updatesVisit} /> : page === "Home" ? (
+          ) : page === "Users" ? <UsersPage state={social} onProfile={openProfile} onChat={openChat} />
+          : page === "Friends" ? <FriendsPage state={social} onProfile={openProfile} onChat={openChat} onUsers={() => navigate("Users")} />
+          : page === "Profile" ? <ProfilePage id={profileId} self={profileId === user.id} state={social} ready={state.preferences.socialReady === true} from={profileFrom} onBack={() => navigate(profileFrom)} onTheme={setProfileAccent} onChat={openChat}
+              onReady={async () => { await window.ember2.call("socialSettings", { ready: true }); await refresh(); }} onGame={(g) => { if (g.appId) open(gamesByCatalog.get(g.appId)?.id || "steam-" + g.appId); }} />
+          : page === "Feedback" ? <Feedback admin={user.role === "admin"} /> : page === "Updates" ? <Updates admin={user.role === "admin"} onRead={readAnnouncements} refreshSignal={updatesVisit} /> : page === "Home" && hearth ? (
+            <HearthHome games={games.filter(belongsInLibrary)} catalog={state.catalog} revision={snap.achievementsRevision} recommendations={recommendations} coming={state.charts?.coming?.games.map((m) => state.catalog[m.steamAppId || m.appId] || state.catalog[m.appId] || m) || []}
+              card={card} describe={(g) => [running(g) ? "Running now" : status(g), playedSeconds(g) > 0 ? hours(playedSeconds(g)) + " played" : "", last(g) ? "last played " + relativeDay(last(g)) : ""].filter(Boolean).join(" · ")} onOpen={open} onPage={navigate} />
+          ) : page === "Home" ? (
             <>
               <section className={"home-hero" + (heroArt ? "" : " no-art")}>
                 {heroArt && <div className="hero-art" style={{ backgroundImage: `url("${heroArt}"), url("${heroMeta?.cover || heroMeta?.portrait || ""}")` }} />}
@@ -720,6 +786,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                   </p>
                 </div>
                 <div className="actions">
+                  {hearth && <button onClick={() => void call("addGame")}><Icon name="plus" size={16} />Add game</button>}
                   <button onClick={() => void call("importSteam")}><Icon name="folder" size={16} />Import Steam</button>
                   <button disabled={snap.busy} onClick={() => void call("syncSteam")}><Icon name="refresh" size={16} />Refresh Steam</button>
                 </div>
@@ -878,12 +945,18 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             <Settings snap={snap} call={call} admin={user.role === "admin"} />
           ) : null}
         </div>
-        <footer className="v2-footer">
+        <footer className="v2-footer" hidden={hearth}>
           <span>{!snap.busy && snap.message}</span>
           <span>Ember {snap.launcherUpdate?.currentVersion || displayVersion} · {snap.platform === "darwin" ? "macOS, native games only" : "Windows"}</span>
         </footer>
       </main>
       {(pending > 0 || snap.busy) && <div className="activity" role="status"><span className="spinner" aria-hidden="true" />{snap.busy ? snap.message : "Working…"}</div>}
+      {chatShown && !guide && <ChatWindow state={social} me={user.id} open={chats} active={activeChat} hearth={hearth} onActive={setActiveChat} onClose={closeChat} onHide={() => setChatShown(false)} onProfile={(id) => { if (hearth) setChatShown(false); openProfile(id); }} />}
+      {guide && <GuideMenu page={detail ? "" : page} user={user.displayName || user.username} unread={state.preferences.announcementBadge !== false && unreadUpdates} downloads={activeDownloads}
+        items={[...navigation.flatMap(([, items]) => items.map((item) => [item, icons[item]] as [string, IconName])), ["Profile", "user"], ["Updates", "bell"]]}
+        onGo={(next) => { setGuide(false); navigate(next); mainRef.current?.scrollTo({ top: 0 }); window.dispatchEvent(new CustomEvent("hearth-restart", { detail: next })); }} onAdd={() => { setGuide(false); void call("addGame"); }} onLogout={() => { setGuide(false); logout(); }} onPower={() => { setGuide(false); window.dispatchEvent(new CustomEvent("hearth-power")); }} onClose={() => setGuide(false)} />}
+      {starting && (() => { const g = games.find((entry) => entry.id === starting); return g && <div className="hearth-starting" role="status">
+        <span style={{ backgroundImage: g.hero ? `url("${g.hero}")` : undefined }} />{g.logo ? <img src={g.logo} alt={g.name} /> : <h1>{g.name}</h1>}<p><span className="spinner" />Starting…</p></div>; })()}
       {sources && <SourcePicker onReport={() => { setSources(false); navigate("Feedback"); }} sources={state.sources} appId={selectedMeta?.origin ? undefined : game?.steamId || selectedMeta?.steamAppId || selectedMeta?.appId} title={selectedMeta?.title || game?.name || "Game"} platform={snap.platform} onClose={() => setSources(false)} onManage={() => { setSources(false); navigate("Settings"); }} onRefresh={async () => { await call("syncSources"); }} onChoose={async (s, p) => {
         const id = await call("download", { sourceId: s.id, packageId: p.id, appId: game?.steamId || selectedMeta?.steamAppId || selectedMeta?.appId });
         if (id) setSources(false);
@@ -979,7 +1052,7 @@ function Settings({ snap, call, admin }: { admin: boolean; snap: V2Snapshot; cal
         <div className="actions"><button className="primary">Save preferences</button></div>
       </form>
       <SourceSettings sources={snap.state.sources} call={call} />
-      <AchievementPreferences /><SaveProtection games={snap.games} /><Personalization /><CloudLibrary /><StorageManager />
+      <HearthPreferences /><AchievementPreferences /><SocialPreferences /><SaveProtection games={snap.games} /><Personalization /><CloudLibrary /><StorageManager />
       {snap.launcherUpdate && <section className="settings-panel">
         <h2>Launcher updates</h2>
         <p>Installed version {snap.launcherUpdate.currentVersion}. {snap.launcherUpdate.supported ? "Ember checks for new releases at startup and every 15 minutes." : snap.launcherUpdate.reason}</p>
@@ -995,7 +1068,7 @@ function Settings({ snap, call, admin }: { admin: boolean; snap: V2Snapshot; cal
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<><DisplayPreferences/><AccountGate>{(user,logout)=><App user={user} logout={logout}/>}</AccountGate></>);
+createRoot(document.getElementById("root")!).render(<><DisplayPreferences/><HearthLayer/><AccountGate>{(user,logout)=><App user={user} logout={logout}/>}</AccountGate></>);
 
 
 

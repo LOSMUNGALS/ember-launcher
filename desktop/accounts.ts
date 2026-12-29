@@ -117,7 +117,7 @@ export class AccountClient {
       remembered: this.remembered,
     };
   }
-  async request(route: string, body?: unknown) {
+  async request(route: string, body?: unknown, options: { timeout?: number; signal?: AbortSignal } = {}) {
     const token = this.token,generation=this.generation,origin=this.url;
     let response: Response;
     try {
@@ -129,9 +129,10 @@ export class AccountClient {
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "error",
-        signal: AbortSignal.timeout(
-          this.url.startsWith("https:") ? 75000 : 10000,
-        ),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(options.timeout ?? (this.url.startsWith("https:") ? 75000 : 10000)),
+          ...(options.signal ? [options.signal] : []),
+        ]),
       });
     } catch {
       throw Error(

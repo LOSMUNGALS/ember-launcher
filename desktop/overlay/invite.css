@@ -1,0 +1,26 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; gap: 16px; padding: 24px; overflow: hidden; color: #f3eee9; background: #161413; border: 1px solid #ffffff2b; border-top: 3px solid #ff7b3a; font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif; user-select: none; }
+header { display: flex; justify-content: space-between; align-items: flex-start; -webkit-app-region: drag; }
+h1 { margin: 0; font: 650 24px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+header p { margin: 4px 0 0; color: #bdb4ac; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid #ff7b3a; outline-offset: 2px; }
+#close { -webkit-app-region: no-drag; width: 34px; height: 34px; border: 0; border-radius: 6px; background: transparent; color: #bdb4ac; }
+#close:hover { background: #ffffff14; color: #fff; }
+input { padding: 11px 13px; color: inherit; font: inherit; background: #100f0e; border: 1px solid #ffffff24; border-radius: 6px; }
+main { flex: 1; overflow-y: auto; margin: 0 -10px; padding: 0 10px; }
+main::-webkit-scrollbar { width: 8px; } main::-webkit-scrollbar-thumb { background: #ffffff24; border-radius: 4px; }
+h2 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: #8d847c; }
+h2:first-child { margin-top: 0; }
+.friend { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; }
+.friend:hover { background: #ffffff0a; }
+.avatar { width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; display: grid; place-items: center; font-weight: 650; color: #1d0d04; background: #ff7b3a; }
+.who { flex: 1; min-width: 0; }
+.who * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who span { font-size: 12.5px; color: #7fd59b; } .who .away { color: #efc35a; } .who .idle { color: #bdb4ac; }
+.friend button { min-width: 92px; min-height: 34px; border: 0; border-radius: 6px; font-weight: 600; background: #ff7b3a; color: #1d0d04; }
+.friend button:disabled { background: #2f2b28; color: #bdb4ac; cursor: default; }
+.empty { padding: 30px 10px; text-align: center; color: #bdb4ac; }
+footer { font-size: 12.5px; color: #8d847c; }
+footer.error { color: #ff9f96; }

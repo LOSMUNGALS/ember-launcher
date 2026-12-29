@@ -455,6 +455,7 @@ export function Feedback({ admin }: { admin: boolean }) {
               </h2>
               <button
                 aria-label="Close feedback panel"
+                data-nav-back=""
                 onClick={() => {
                   setCreating(false);
                   setSelected(undefined);

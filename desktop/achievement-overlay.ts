@@ -12,6 +12,8 @@ export interface PopupCard {
   tierLabel: string;
   icon?: string;
   art?: string;
+  /** Notices that should not play the unlock sound. */
+  quiet?: boolean;
 }
 export function popupCard(event: AchievementEvent, art?: string): PopupCard {
   if (event.kind === "everflame") {
@@ -81,7 +83,7 @@ export class AchievementOverlay {
       const { sound, position, reduceMotion } = this.settings();
       this.place(window);
       window.showInactive();
-      window.webContents.send("ember-overlay-show", { ...card, hold, sound, position, reduceMotion });
+      window.webContents.send("ember-overlay-show", { ...card, hold, sound: sound && !card.quiet, position, reduceMotion });
     });
   }
   private place(window: BrowserWindow) {

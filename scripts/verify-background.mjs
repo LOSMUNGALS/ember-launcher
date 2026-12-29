@@ -41,6 +41,8 @@ try{
  });
  for(const name of ['All Games','Coming Soon']){
   await page.locator('nav').getByTitle(name,{exact:true}).click();
+  // Without this, the previous list's three cards would count as the new list being ready.
+  await page.locator(`[data-page="${name}"]`).waitFor();
   await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length===3);
   assert.equal(await page.getByRole('button',{name:'Load next page'}).count(),0);
   await page.waitForFunction(()=>!document.querySelector('.infinite-loader'));

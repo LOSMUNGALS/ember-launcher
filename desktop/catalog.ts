@@ -100,6 +100,7 @@ export function parseCatalog(id: string, raw: any, reviews: any): CatalogGame {
           summary: String(q.review_score_desc || "Not Enough Reviews"),
         }
       : undefined,
+    controller: d.controller_support === "full" || d.categories?.some?.((c: any) => c?.id === 28) ? "full" : d.categories?.some?.((c: any) => c?.id === 18) ? "partial" : "none",
     price: d.is_free ? "Free" : d.price_overview?.final_formatted,
     content,
     updated: new Date().toISOString(),
@@ -182,7 +183,7 @@ export class CatalogService {
   async detail(id: string, force = false, persist = true): Promise<CatalogGame> {
     appId(id);
     const old = this.store.data.catalog[id];
-    if (!force && old && (old.artworkVersion === 1 || Boolean(process.env.EMBER_DATA_DIR)) && Date.now() - Date.parse(old.updated) < 86400000)
+    if (!force && old && (old.controller !== undefined || Boolean(process.env.EMBER_DATA_DIR)) && (old.artworkVersion === 1 || Boolean(process.env.EMBER_DATA_DIR)) && Date.now() - Date.parse(old.updated) < 86400000)
       return this.ensureReviews(old);
     const active = this.pending.get(id);
     if (active) return active;
@@ -207,6 +208,10 @@ export class CatalogService {
     this.pending.set(id, job);
     try {
       return await job;
+    } catch (e) {
+      // Only refreshed to learn controller support: offline, the saved page still works.
+      if (!force && old && old.controller === undefined && old.artworkVersion === 1 && !(e instanceof UnavailableGameError)) return this.ensureReviews(old);
+      throw e;
     } finally {
       this.pending.delete(id);
     }

@@ -236,6 +236,8 @@ export class AchievementTracker {
     progress.everflames[appId] = Math.max(0, ...Object.values(progress.unlocked[appId]));
     return true;
   }
+  /** The title Steam itself uses, if this game has been seen. */
+  nameOf(appId: string) { return this.catalog[appId]?.name || undefined; }
   private name(appId: string) {
     return this.options.games().find((game) => game.appId === appId)?.name || this.catalog[appId]?.name || "Steam game " + appId;
   }

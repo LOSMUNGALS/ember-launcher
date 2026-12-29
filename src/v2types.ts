@@ -30,12 +30,22 @@ export interface CatalogGame {
   releaseTimestamp?: number;
   reviews?: { positive: number; total: number; summary: string };
   price?: string;
+  /** Missing on entries cached before Ember read it. */
+  controller?: "full" | "partial" | "none";
   content: "allowed" | "explicit" | "uncertain";
   updated: string;
 }
 export interface Preferences {
   uiZoom?:number;notifyDownloads?:boolean;notifyErrors?:boolean;announcementBadge?:boolean;reduceMotion?:boolean;highContrast?:boolean;
   resumeDownloads?: boolean;
+  hearthOnStart?: boolean;
+  /** Set once the player has seen what a profile shows and chosen who can see it. */
+  socialReady?: boolean;
+  shareGame?: boolean;
+  notifyMessages?: boolean;
+  inviteTips?: boolean;
+  inviteKey?: string;
+  hearthSounds?: boolean;
   achievementPopups?: boolean;
   achievementSound?: boolean;
   achievementPosition?: import("./achievement-types").PopupPosition;
@@ -140,7 +150,7 @@ export interface V2State {
   featured?: string;
   visits: number;
 }
-export interface V2Snapshot {
+export interface V2Snapshot extends Partial<import("./hearth-types").HearthState> {
   launcherUpdate?:import('./launcher-update-types').LauncherUpdateState;
   sourcesRevision?: string;
   achievementsRevision?: number;
@@ -166,6 +176,8 @@ export type V2Action =
   | "disconnectSteam"
   | "catalog"
   | "achievements" | "achievementOverview" | "achievementSettings" | "achievementTest"
+  | "gameNews" | "hearthMode" | "hearthPower" | "hearthFiles" | "hearthImage"
+  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames"
   | "detail"
   | "detectInstall"
   | "rankings"
@@ -193,6 +205,9 @@ declare global {
     ember2: {
       call(action: V2Action, payload?: any): Promise<any>;
       subscribe(fn: () => void): () => void;
+      onPrompt(fn: (prompt: import("./hearth-types").HearthPrompt) => void): () => void;
+      onSocial(fn: (event: import("./social-types").SocialEvent) => void): () => void;
+      answerPrompt(id: string, value: unknown): Promise<void>;
     };
   }
 }
