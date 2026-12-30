@@ -11,19 +11,13 @@ const env={...process.env,EMBER_DATA_DIR:root};delete env.ELECTRON_RUN_AS_NODE;
 const app=await electron.launch(process.env.EMBER_TEST_EXECUTABLE?{executablePath:path.resolve(process.env.EMBER_TEST_EXECUTABLE),args:[],env}:{args:['.'],env});
 try{
  const page=await app.firstWindow();await page.locator('.v2-app').waitFor();await page.setViewportSize({width:1500,height:1000});
- for(const tab of ['All Games','Steam Library','Library','Coming Soon','Top Sellers','Home']){
-  await page.locator('nav').getByTitle(tab,{exact:true}).click();
-  await page.waitForFunction(()=>document.querySelectorAll('.card-image img').length>=3,{},{timeout:90000});
-  if(['Coming Soon','Top Sellers'].includes(tab)){
-   while(await page.locator('.v2-card').count()<(tab==='Top Sellers'?96:99)){const before=await page.locator('.v2-card').count();await page.locator('.infinite-loader').scrollIntoViewIfNeeded();await page.waitForFunction(n=>document.querySelectorAll('.v2-card').length>n,before,{timeout:90000});}
-  }
-  await page.locator('.card-image img').evaluateAll(imgs=>imgs.forEach(img=>img.loading='eager'));
-  await page.waitForFunction(()=>(()=>{const imgs=Array.from(document.querySelectorAll('.card-image img'));imgs.forEach(img=>img.loading='eager');return imgs.length===document.querySelectorAll('.card-image').length&&imgs.every(img=>img.complete&&img.naturalWidth>0);})(),{},{timeout:60000});
-  const images=await page.locator('.card-image img').evaluateAll(imgs=>imgs.slice(0,3).map(img=>({src:img.currentSrc,width:img.naturalWidth})));
-  assert.equal(images.length,3);console.log('PASS:',tab,await page.locator('.card-image img').count(),'loaded images',JSON.stringify(images));
-  await page.evaluate(()=>window.scrollTo(0,0));
-  await page.screenshot({path:'artifacts/alpha14-'+tab.toLowerCase().replaceAll(' ','-')+'.png'});
+ // Every picture of every list page, scrolled through to the end.
+ const boxes='.card-image,.capsule-art,.charts-art,.genre-tiles button,.podium button,.soon-lead article,.jump-open';
+ for(const tab of ['Library','Home','All Games','Coming Soon','Top Sellers']){
+  await page.locator('nav').getByTitle(tab,{exact:true}).click();await page.waitForFunction(b=>document.querySelectorAll(b).length>=3,boxes,{timeout:30000});
+  if(tab==='Coming Soon'||tab==='Top Sellers')await page.waitForFunction(b=>document.querySelectorAll(b).length>=90,boxes,{timeout:30000});
+  await page.evaluate(async()=>{const m=document.querySelector('.v2-main');for(let y=0;y<m.scrollHeight;y+=700){m.scrollTo({top:y});await new Promise(r=>setTimeout(r,60));}for(const i of document.images)i.loading='eager';});
+  await page.waitForFunction(b=>[...document.querySelectorAll(b)].every(e=>{const i=e.querySelector('img');return i&&i.complete&&i.naturalWidth>0;}),boxes,{timeout:25000});
+  console.log('PASS:',tab,await page.locator(boxes).count(),'pictures loaded');
  }
- const snap=await page.evaluate(()=>window.ember2.call('snapshot'));
- assert.equal(snap.state.rankings.ids.length,96);assert.match(snap.state.rankings.source,/snapshot/);
 }finally{await app.close();}

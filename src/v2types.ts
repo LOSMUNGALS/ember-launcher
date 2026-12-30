@@ -30,6 +30,13 @@ export interface CatalogGame {
   releaseTimestamp?: number;
   reviews?: { positive: number; total: number; summary: string };
   price?: string;
+  /** The usual price and how much is off, while the game is on sale. */
+  was?: string;
+  percent?: number;
+  /** Wide store picture, larger than `cover`. */
+  capsule?: string;
+  /** People playing on Steam right now. */
+  players?: number;
   /** Missing on entries cached before Ember read it. */
   controller?: "full" | "partial" | "none";
   content: "allowed" | "explicit" | "uncertain";
@@ -183,7 +190,7 @@ export type V2Action =
   | "catalog"
   | "achievements" | "achievementOverview" | "achievementSettings" | "achievementTest"
   | "gameNews" | "hearthMode" | "hearthPower" | "hearthFiles" | "hearthImage"
-  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames" | "steamArt" | "salePicks" | "eventLink"
+  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames" | "steamArt" | "salePicks" | "eventLink" | "storefront" | "steamHint" | "steamKeyPage"
   | "detail"
   | "detectInstall"
   | "rankings"

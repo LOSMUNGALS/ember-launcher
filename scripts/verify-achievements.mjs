@@ -83,9 +83,9 @@ try{
  console.log('PASS: an unowned game lists its achievements; secrets stay hidden until revealed one at a time or together.');
  }
  if(wants('previews')){
- await page.locator('nav').getByTitle('Settings',{exact:true}).click();
+ await page.locator('nav').getByTitle('Settings',{exact:true}).click();await page.getByRole('tab',{name:'Achievements',exact:true}).click();
  for(const kind of ['Easy','Medium','Hard','Very hard','Brutal','Everflame']){
-  const opening=app.waitForEvent('window');await page.locator('.settings-panel').filter({hasText:'Achievement pop-ups'}).getByRole('button',{name:kind,exact:true}).click();const preview=await opening;await preview.waitForFunction(()=>typeof compose==='function');
+  const opening=app.waitForEvent('window');await page.locator('.preview-row').getByRole('button',{name:kind,exact:true}).click();const preview=await opening;await preview.waitForFunction(()=>typeof compose==='function');
   if(kind==='Easy'){
    // Render every sound offline: each must be audible, unclipped and unlike the others.
    const sounds=await preview.evaluate(async()=>{const result={};for(const type of ['easy','medium','hard','veryhard','brutal','unrated','everflame']){const ctx=new OfflineAudioContext(1,44100*8,44100);compose(ctx,type,0);const data=(await ctx.startRendering()).getChannelData(0);let peak=0,end=0;const shape=[];for(let i=0;i<data.length;i++){const v=Math.abs(data[i]);if(v>peak)peak=v;if(v>.004)end=i;}for(let s=0;s<16;s++){let sum=0;for(let i=s*5000;i<(s+1)*5000;i++)sum+=data[i]**2;shape.push(Math.round(Math.sqrt(sum/5000)*1000));}result[type]={peak:+peak.toFixed(2),seconds:+(end/44100).toFixed(1),shape:shape.join()};}return result;});

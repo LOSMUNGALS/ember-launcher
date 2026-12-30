@@ -26,7 +26,7 @@ export function playedGames(games: Game[], now: number): Omit<Played, "tags">[] 
   }
   return [...best.values()].sort((a, b) => b.weight - a.weight).slice(0, 45);
 }
-const readTags = (item: any): Tags => {
+export const readTags = (item: any): Tags => {
   const rows = (Array.isArray(item?.tags) ? item.tags : []).filter((t: any) => Number.isSafeInteger(t?.tagid) && t.weight > 0), top = Math.max(1, ...rows.map((t: any) => t.weight));
   return new Map(rows.map((t: any) => [t.tagid, t.weight / top]));
 };
@@ -47,7 +47,7 @@ export function saleCandidate(item: any, raw: any, ends: number, mac: boolean): 
   };
 }
 const length = (tags: Tags) => Math.sqrt([...tags.values()].reduce((sum, v) => sum + v * v, 0)) || 1;
-const alike = (a: Tags, b: Tags) => { let sum = 0; for (const [tag, v] of a) sum += v * (b.get(tag) || 0); return sum / (length(a) * length(b)); };
+export const alike = (a: Tags, b: Tags) => { let sum = 0; for (const [tag, v] of a) sum += v * (b.get(tag) || 0); return sum / (length(a) * length(b)); };
 /** Sequels and editions share their first words; a few of each series is enough. */
 const series = (title: string) => title.toLowerCase().replace(/[™®©:’'.\-–—]/g, " ").replace(/\b(the|a|tom|clancy|s)\b/g, " ").trim().split(/\s+/).slice(0, 2).join(" ");
 

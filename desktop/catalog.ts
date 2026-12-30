@@ -104,6 +104,7 @@ export function parseCatalog(id: string, raw: any, reviews: any): CatalogGame {
       : undefined,
     controller: d.controller_support === "full" || d.categories?.some?.((c: any) => c?.id === 28) ? "full" : d.categories?.some?.((c: any) => c?.id === 18) ? "partial" : "none",
     price: d.is_free ? "Free" : d.price_overview?.final_formatted,
+    ...(!d.is_free && d.price_overview?.discount_percent > 0 && d.price_overview.initial_formatted ? { percent: Number(d.price_overview.discount_percent), was: String(d.price_overview.initial_formatted).slice(0, 40) } : {}),
     content,
     updated: new Date().toISOString(),
   };

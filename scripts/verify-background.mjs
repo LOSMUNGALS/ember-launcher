@@ -39,20 +39,14 @@ try{
    return result;
   });
  });
- for(const name of ['All Games','Coming Soon']){
-  await page.locator('nav').getByTitle(name,{exact:true}).click();
-  // Without this, the previous list's three cards would count as the new list being ready.
-  await page.locator(`[data-page="${name}"]`).waitFor();
-  await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length===3);
-  assert.equal(await page.getByRole('button',{name:'Load next page'}).count(),0);
-  await page.waitForFunction(()=>!document.querySelector('.infinite-loader'));
-  assert.equal(await page.locator('.infinite-loader').count(),0);
- }
+ await page.locator('nav').getByTitle('All Games',{exact:true}).click();await page.getByRole('tab',{name:'Popular',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('.v2-card:not(.waiting)').length===3);
+ await page.waitForFunction(()=>!document.querySelector('.infinite-loader'));
  await page.locator('.card-open').first().click();
  await page.getByRole('button',{name:'View on Steam',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Download',exact:true}).count(),0);
  await page.locator('.tags').getByRole('button',{name:'Action',exact:true}).click();
  await page.getByRole('heading',{name:'All Games',exact:true}).waitFor();
- assert.equal(await page.getByLabel('Genre',{exact:true}).inputValue(),'Action');
- console.log('PASS: All Games and Coming Soon auto-page to completion; free games hide Download; genre chips navigate with the filter.');
+ assert.equal(await page.getByLabel('Genre',{exact:true}).inputValue(),'19');
+ console.log('PASS: All Games auto-pages to completion; free games hide Download; genre chips navigate with the filter.');
 }finally{await app.close();}

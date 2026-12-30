@@ -179,88 +179,26 @@ export function StorageManager() {
       setBusy(false);
     }
   };
+  const largest = Math.max(1, ...(rows || []).map((row) => row.bytes || 0));
   return (
     <section className="settings-panel storage-manager">
-      <h2>Storage manager</h2>
-      <p>
-        Inspect installed sizes and free space. Ember-owned archive
-        installations can move to another folder or drive. Use the original
-        installer to move Steam or externally installed games.
-      </p>
-      <button disabled={busy} onClick={() => void refresh()}>
-        {busy ? "Working…" : rows ? "Refresh storage" : "Scan installed games"}
-      </button>
+      <div className="section-heading"><h2>Storage</h2><button disabled={busy} onClick={() => void refresh()}>{busy ? "Working…" : rows ? "Refresh storage" : "Scan installed games"}</button></div>
+      {!rows && <p>See how much space each game takes, move games to another drive, or uninstall them.</p>}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {rows?.length === 0 && <p>No installed games found.</p>}
-      {rows?.map((row) => (
-        <article key={row.id} className="storage-row">
-          <h3>{row.name}</h3>
-          <p>
-            {size(row.bytes)} installed · {size(row.free)} free on this drive
-          </p>
-          <code>{row.directory}</code>
+      {rows && [...rows].sort((a, b) => (b.bytes || 0) - (a.bytes || 0)).map((row) => (
+        <details key={row.id} className="storage-row">
+          <summary><strong>{row.name}</strong><span className="storage-bar" aria-hidden="true"><i style={{ width: ((row.bytes || 0) / largest) * 100 + "%" }} /></span><b>{size(row.bytes)}</b></summary>
+          <small className="muted">{size(row.free)} free on this drive · {row.directory}</small>
           {row.error && <p>{row.error}</p>}
           <div className="actions">
-            <button
-              disabled={busy}
-              onClick={() =>
-                void window.ember2
-                  .call("reveal", { id: row.id })
-                  .catch((e) => setError(String(e)))
-              }
-            >
-              Open folder
-            </button>
-            {row.movable && (
-              <button
-                disabled={busy}
-                onClick={() => void run("moveGame", row.id)}
-              >
-                Move to another drive
-              </button>
-            )}
-            <button
-              disabled={busy}
-              onClick={() => void run("backupSaves", row.id)}
-            >
-              Back up save folder…
-            </button>
-            <button
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const backup = await window.ember2.call("backupSaves", {
-                    id: row.id,
-                  });
-                  if (!backup) {
-                    setBusy(false);
-                    return;
-                  }
-                  await run("uninstall", row.id);
-                } catch (e) {
-                  setError(String(e));
-                  setBusy(false);
-                }
-              }}
-            >
-              Back up saves, then uninstall…
-            </button>
-            <button
-              disabled={busy}
-              onClick={() => void run("uninstall", row.id)}
-            >
-              Uninstall…
-            </button>
+            <button disabled={busy} onClick={() => void window.ember2.call("reveal", { id: row.id }).catch((e) => setError(String(e)))}>Open folder</button>
+            {row.movable && <button disabled={busy} onClick={() => void run("moveGame", row.id)}>Move to another drive</button>}
+            <button disabled={busy} onClick={() => void run("backupSaves", row.id)}>Back up saves…</button>
+            <button className="danger" disabled={busy} onClick={() => void run("uninstall", row.id)}>Uninstall…</button>
           </div>
-          <small>
-            Save locations differ by game. Choose the actual save-data folder
-            when backing up. Files inside an installation folder may be removed
-            by its uninstaller; backups are stored separately in Ember's
-            save-backups folder.
-          </small>
-        </article>
+        </details>
       ))}
     </section>
   );

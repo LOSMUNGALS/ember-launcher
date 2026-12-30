@@ -1,32 +1,15 @@
 import React, { useState } from "react";
 import type { Game } from "./types";
-export function AboutGame({ game }: { game: Game }) {
-  const [expanded, setExpanded] = useState(false);
-  const text =
-    game.steam?.about ||
-    game.description ||
-    "No description yet. Add one with Edit details.";
+/** A description, folded when it is long. */
+export function About({ text, note }: { text: string; note?: string }) {
+  const [open, setOpen] = useState(false), long = text.length > 620;
+  const cut = long && !open ? text.slice(0, 560).replace(/\s+\S*$/, "") + "…" : text;
   return (
-    <section className="about">
-      <h2>About</h2>
-      <div>
-        <p>
-          {expanded || text.length <= 700 ? text : text.slice(0, 700) + "…"}
-        </p>
-        {text.length > 700 && (
-          <button onClick={() => setExpanded(!expanded)}>
-            {expanded ? "Show less" : "Read full description"}
-          </button>
-        )}
-        {game.steam?.about && (
-          <small className="muted description-source">
-            From the Steam store page ·{" "}
-            {game.steam.aboutUpdated
-              ? new Date(game.steam.aboutUpdated).toLocaleDateString()
-              : ""}
-          </small>
-        )}
-      </div>
+    <section className="v2-about">
+      <h2>About this game</h2>
+      <p>{cut}</p>
+      {long && <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Read more"}</button>}
+      {note && <small className="muted">{note}</small>}
     </section>
   );
 }

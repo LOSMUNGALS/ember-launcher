@@ -41,6 +41,7 @@ import type { HearthPrompt } from "../src/hearth-types";
 import { DayLog, SocialClient, currentLobby, describeMessage, joinLink, playedGames } from "./social";
 import { StoreItems, realName } from "./store-items";
 import { SalePicker } from "./sale-picks";
+import { Storefront } from "./storefront";
 import { events, isLive } from "../src/event-data";
 import { awardGames } from "../src/event-data/tga2026";
 import { InviteWindow } from "./invite-window";
@@ -555,6 +556,7 @@ else
       const store = new StoreItems(path.join(root, "store-items.json"), steamJson);
       await store.load();
       const sale = new SalePicker(path.join(root, "sale-picks.json"), steamJson);
+      const storefront = new Storefront(path.join(root, "storefront.json"), steamJson, () => state.data.preferences.region);
       const achievements = new AchievementTracker(root, {
         nameOf: (id) => store.name(id),
         roots: steamFolders,
@@ -1152,6 +1154,21 @@ else
             const { region, minimumPositive } = state.data.preferences;
             return sale.picks(event, { games: library.data.games, owned: state.data.ownership.ids, region, minimumPositive, mac: process.platform === "darwin" });
           }
+          case "storefront":
+            if (p.view === "front") return storefront.front();
+            if (p.view === "browse") return storefront.browse(p.list, p.tag, p.page);
+            if (p.view === "items") return storefront.items((Array.isArray(p.ids) ? p.ids : []).map(String));
+            if (p.view === "played") return storefront.played();
+            if (p.view === "similar") return storefront.similar(appId(p.id));
+            throw Error("Invalid store request.");
+          case "steamHint": {
+            // Whoever is signed in to Steam here, so nobody has to look up a 17-digit number.
+            const account = await steamAccount();
+            return { steamId: account && /^\d{1,10}$/.test(account) ? String(BigInt(account) + 76561197960265728n) : undefined };
+          }
+          case "steamKeyPage":
+            if (!process.env.EMBER_DATA_DIR) await shell.openExternal("https://steamcommunity.com/dev/apikey");
+            return;
           case "eventLink": {
             // Only the addresses that ship with Ember can be opened.
             const site = Object.hasOwn(awardGames, String(p.id)) ? awardGames[String(p.id)].site : undefined;
@@ -1162,7 +1179,8 @@ else
           }
           case "gameNews": {
             const wanted = new Set((Array.isArray(p.ids) ? p.ids : []).slice(0, 10).map(appId));
-            return news.read(library.data.games.flatMap((g) => (g.steamId && wanted.delete(g.steamId) ? [{ appId: g.steamId, name: g.name }] : [])));
+            const mine = library.data.games.flatMap((g) => (g.steamId && wanted.delete(g.steamId) ? [{ appId: g.steamId, name: g.name }] : []));
+            return news.read([...mine, ...([...wanted] as string[]).map((id) => ({ appId: id, name: state.data.catalog[id]?.title || "Steam" }))]);
           }
           case "hearthFiles": {
             const prompt = prompts.get(String(p.prompt));
@@ -1567,7 +1585,7 @@ else
         try {
           return await action(type, p);
         } finally {
-          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt','salePicks','eventLink'].includes(type)) changed();
+          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt','salePicks','eventLink','storefront','steamHint','steamKeyPage'].includes(type)) changed();
         }
       });
       ipcMain.handle("ember-prompt-reply", (event, id, value) => {

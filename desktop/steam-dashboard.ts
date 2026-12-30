@@ -130,6 +130,8 @@ export function plainText(html: unknown): string {
       "",
     )
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<h[1-6]\b[^>]*>/gi, "\n\n")
+    .replace(/<li\b[^>]*>/gi, "\n• ")
     .replace(/<(?:br\s*\/?|\/p|\/div|\/h[1-6]|\/li)>/gi, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, key: string) => {

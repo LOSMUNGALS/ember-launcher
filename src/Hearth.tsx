@@ -245,18 +245,3 @@ export function HearthLayer() {
     {boot && <Boot onEnd={endBoot} />}
   </>;
 }
-export function HearthPreferences() {
-  const [state, setState] = useState<HearthState>(), [error, setError] = useState("");
-  const set = (change: { on?: boolean; onStart?: boolean; sounds?: boolean }) => void window.ember2.call("hearthMode", change).then(setState).catch((e) => setError(String(e)));
-  useEffect(() => { set({}); }, []);
-  return (
-    <section className="settings-panel">
-      <h2>Hearth mode</h2>
-      <p>Ember on your TV: full screen, readable from the couch and built for a controller. Press F11 or your controller's Menu button to open it.</p>
-      <label className="check"><input type="checkbox" disabled={!state} checked={state?.hearthOnStart ?? false} onChange={(e) => set({ onStart: e.target.checked })} /> Start Ember in Hearth mode</label>
-      <label className="check"><input type="checkbox" disabled={!state} checked={state?.hearthSounds ?? true} onChange={(e) => set({ sounds: e.target.checked })} /> Interface sounds</label>
-      <div className="actions"><button onClick={() => set({ on: !state?.hearth })}><Icon name="controller" size={16} />{state?.hearth ? "Exit Hearth mode" : "Open Hearth mode"}</button></div>
-      {error && <p role="alert">{error}</p>}
-    </section>
-  );
-}

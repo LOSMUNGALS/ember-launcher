@@ -60,8 +60,8 @@ try{
   await page.locator('[data-page="Library"]').waitFor();await until(async()=>await page.locator('.v2-card').count()===1,'search result');await until(async()=>/Portal 2/.test(await focused()),'result focus');
   await press('y');await dialog('On-screen keyboard').waitFor();await press('b');await dialog('On-screen keyboard').waitFor({state:'detached'});assert.equal(await page.getByLabel('Search games').inputValue(),'port');
   await goto('Library');await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length>=9);await shot('library');
-  for(let i=0;i<3;i++)await press('rb');await until(async()=>await page.locator('.filters [aria-selected=true]').innerText()==='Controller support','filter tabs');const some=await page.locator('.v2-card').count();assert.ok(some>0&&some<9);
-  await press('lb','lb','lb');await press('down');await seek('right',/^(name|Sort)/i,4).catch(()=>{});await page.getByLabel('Sort',{exact:true}).focus();await press('a');await dialog('Sort').waitFor();await focus(/Name/);await shot('picker');await press('down','a');await dialog('Sort').waitFor({state:'detached'});assert.equal(await page.getByLabel('Sort',{exact:true}).inputValue(),'played');
+  for(let i=0;i<3;i++)await press('rb');await until(async()=>/^Not installed/.test(await page.locator('.filters [aria-selected=true]').innerText()),'filter tabs');const some=await page.locator('.v2-card').count();assert.ok(some>0&&some<9);
+  await press('lb','lb','lb');await press('down');await seek('right',/^(name|Sort)/i,4).catch(()=>{});await page.getByLabel('Sort',{exact:true}).focus();await press('a');await dialog('Sort').waitFor();await focus(/Name/);await shot('picker');await press('down','a');await dialog('Sort').waitFor({state:'detached'});assert.equal(await page.getByLabel('Sort',{exact:true}).inputValue(),'recent');
   // A Windows file dialog becomes a browser the controller can use.
   await page.locator('.card-open').filter({hasText:'Portal 2'}).focus();await press('view');await seek('down',/Manage collections/);await press('a');const manage=page.locator('dialog.library-management[open]');await manage.waitFor();
   await manage.getByRole('button',{name:/cover/i}).first().focus();await press('a');await dialog('File browser').waitFor();await focus(/Desktop/,'first folder');await shot('files');
@@ -75,15 +75,21 @@ try{
  }
  if(wants('pages')){
   const seen=[];
-  for(const name of ['Library','Steam Library','Achievements','All Games','Coming Soon','Top Sellers','Downloads','Feedback','Settings','Updates']){
+  for(const name of ['Library','Achievements','All Games','Coming Soon','Top Sellers','Downloads','Feedback','Settings','Updates']){
    await goto(name);await until(async()=>await focused()!=='','focus on '+name);if(['Settings','Achievements','Downloads'].includes(name))await shot('page-'+name.toLowerCase());
    if(name==='Settings'){
-    // Every enabled control on the longest page has to be reachable.
-    const total=await page.evaluate(()=>{const all=[...document.querySelectorAll('.v2-page button,.v2-page input,.v2-page select,.v2-page summary')].filter(e=>!e.disabled&&e.checkVisibility()&&(e.tagName==='SUMMARY'||!e.closest('details:not([open])')));all.forEach((e,i)=>e.dataset.probe=i);window.reached=new Set();addEventListener('focusin',e=>{if(e.target.dataset.probe)reached.add(e.target.dataset.probe);});return all.length;});
-    await page.evaluate(()=>document.querySelector('.v2-page [data-probe="0"]').focus());
-    for(let i=0;i<total*3;i++){const at=await page.evaluate(()=>[reached.size,document.activeElement.dataset.probe]);if(at[0]>=total)break;for(let r=0;r<8;r++){const was=await focused(),y=await page.evaluate(()=>document.activeElement.dataset.probe);await press('right');if(await page.evaluate(()=>document.activeElement.dataset.probe)===y)break;}for(let r=0;r<8;r++){const y=await page.evaluate(()=>document.activeElement.dataset.probe);await press('left');if(await page.evaluate(()=>document.activeElement.dataset.probe)===y)break;}await press('down');if(await page.evaluate(()=>document.activeElement.dataset.probe)===at[1])break;}
-    const missed=await page.evaluate(()=>[...document.querySelectorAll('[data-probe]')].filter(e=>!reached.has(e.dataset.probe)).map(e=>(e.getAttribute('aria-label')||e.innerText||e.closest('label')?.innerText||e.placeholder||e.tagName).trim().slice(0,40)));
-    assert.deepEqual(missed,[],'Unreachable settings');seen.push(`Settings (${total} controls)`);
+    // Every enabled control of every section has to be reachable, and RB moves between sections.
+    let controls=0;
+    for(const section of ['General','Steam','Downloads','Achievements','Friends','Backups','About']){
+     await until(async()=>(await page.locator('.settings-layout [aria-selected=true]').innerText()).trim()===section,'section '+section);await page.waitForTimeout(250);
+     const total=await page.evaluate(()=>{window.stopProbe?.();const all=[...document.querySelectorAll('.settings-body button,.settings-body input,.settings-body select,.settings-body summary')].filter(e=>!e.disabled&&e.checkVisibility()&&(e.tagName==='SUMMARY'||!e.closest('details:not([open])')));document.querySelectorAll('[data-probe]').forEach(e=>delete e.dataset.probe);all.forEach((e,i)=>e.dataset.probe=i);window.reached=new Set();const on=e=>{if(e.target.dataset.probe)reached.add(e.target.dataset.probe);};addEventListener('focusin',on);window.stopProbe=()=>removeEventListener('focusin',on);return all.length;});
+     const at=()=>page.evaluate(()=>document.activeElement.dataset.probe);
+     if(total)await page.evaluate(()=>document.querySelector('[data-probe="0"]').focus());
+     for(let i=0;i<total*2&&await page.evaluate(()=>reached.size)<total;i++){const start=await at();for(const way of ['right','left'])for(let n=0;n<8;n++){const was=await at();await press(way);if(await at()===was)break;}await press('down');if(await at()===start)break;}
+     const missed=await page.evaluate(()=>[...document.querySelectorAll('[data-probe]')].filter(e=>!reached.has(e.dataset.probe)).map(e=>(e.getAttribute('aria-label')||e.innerText||e.placeholder||e.tagName).trim().slice(0,40)));
+     assert.deepEqual(missed,[],'Unreachable in '+section);controls+=total;if(section!=='About')await press('rb');
+    }
+    seen.push(`Settings (${controls} controls)`);
    }else seen.push(name);
   }
   await press('b');await page.locator('.hearth-home').waitFor();

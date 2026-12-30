@@ -3,14 +3,14 @@ import { steamAsset, steamPortrait } from "./store-assets";
 
 // Valve's public Web API answers store questions in one request, without the
 // store website, which refuses automated visitors from time to time.
-type Reader = (url: string) => Promise<any>;
+export type Reader = (url: string) => Promise<any>;
 const API = "https://api.steampowered.com/", PAGE = 24, CDN = "https://shared.akamai.steamstatic.com/store_item_assets/";
 const wanted = { include_assets: true, include_release: true, include_platforms: true, include_reviews: true, include_basic_info: true, include_tag_count: 20, include_screenshots: true, include_trailers: true, include_full_description: true };
 // Steam's genre names; the API lists them among a game's tags.
 const genres = new Set(["Action", "Adventure", "Casual", "Indie", "Massively Multiplayer", "RPG", "Racing", "Simulation", "Sports", "Strategy", "Early Access", "Free to Play"]);
 let tagNames: { language: string; names: Promise<Map<number, string>> } | undefined;
 
-const ask = async (read: Reader, method: string, body: object) => {
+export const ask = async (read: Reader, method: string, body: object) => {
   const answer = await read(API + method + "/v1/?input_json=" + encodeURIComponent(JSON.stringify(body)));
   const response = answer?.response;
   // Without matches Steam sends only the count and leaves the list out.
@@ -18,8 +18,8 @@ const ask = async (read: Reader, method: string, body: object) => {
   if (!Array.isArray(response?.store_items)) throw Error("Steam returned an invalid store answer.");
   return answer;
 };
-const context = (region: string) => ({ language: "english", country_code: region });
-function tags(read: Reader) {
+export const context = (region: string) => ({ language: "english", country_code: region });
+export function tags(read: Reader) {
   tagNames ??= { language: "english", names: read(API + "IStoreService/GetTagList/v1/?language=english").then((r) => new Map<number, string>((r?.response?.tags || []).map((t: any) => [Number(t.tagid), String(t.name)]))) };
   return tagNames.names.catch(() => { tagNames = undefined; return new Map<number, string>(); });
 }
@@ -27,6 +27,10 @@ const plain = (text: unknown) => String(text || "").replace(/\[img[^\]]*\](?:[^[
 const names = (list: any) => (Array.isArray(list) ? list.map((entry: any) => String(entry?.name || "")).filter(Boolean).slice(0, 20) : []);
 const file = (value: unknown, pattern: RegExp) => (typeof value === "string" && pattern.test(value) && !value.includes("..") ? value : undefined);
 
+const discount = (item: any) => {
+  const offer = item.best_purchase_option, percent = Number(offer?.discount_pct);
+  return !item.is_free && percent > 0 && percent <= 100 && offer.formatted_original_price ? { percent, was: String(offer.formatted_original_price).slice(0, 40) } : { percent: undefined, was: undefined };
+};
 /** Reads one store entry; anything that is not an available game is left out. */
 export function parseStoreItem(item: any, raw: any, tagList: Map<number, string>): CatalogGame | undefined {
   if (item?.success !== 1 || item.type !== 0 || !Number.isSafeInteger(item.appid) || !item.name) return;
@@ -37,15 +41,15 @@ export function parseStoreItem(item: any, raw: any, tagList: Map<number, string>
   const total = Number(review?.review_count), share = Number(review?.percent_positive), now = new Date().toISOString();
   return {
     appId: id, title: String(item.name).slice(0, 200), isFree: item.is_free === true,
-    cover: steamAsset(id, raw, ["header"]) || "", banner: steamAsset(id, raw, ["library_hero", "header"]) || "", portrait: steamPortrait(id, raw), artworkVersion: 1,
+    cover: steamAsset(id, raw, ["header"]) || "", capsule: steamAsset(id, raw, ["main_capsule", "header"]), banner: steamAsset(id, raw, ["library_hero", "header"]) || "", portrait: steamPortrait(id, raw), artworkVersion: 1,
     screenshots: (item.screenshots?.all_ages_screenshots || []).flatMap((s: any) => { const f = file(s?.filename, /^steam\/apps\/\d+\/[\w/.-]+\.(?:jpg|png)(?:\?t=\d+)?$/); return f ? [CDN + f.replace(/\.(jpg|png)/, ".1920x1080.$1")] : []; }).slice(0, 12),
     trailers: (item.trailers?.highlights || []).flatMap((t: any) => { const f = file(t?.adaptive_trailers?.find((a: any) => a?.encoding === "hls_h264")?.cdn_path, /^[\w/.-]+\.m3u8$/); return f ? ["https://video.akamai.steamstatic.com/store_trailers/" + f] : []; }).slice(0, 3),
     description: plain(item.full_description_bbcode) || plain(info.short_description),
-    developers: names(info.developers), publishers: names(info.publishers), genres: labels.filter((name) => genres.has(name)), tags: [],
+    developers: names(info.developers), publishers: names(info.publishers), genres: labels.filter((name) => genres.has(name)), tags: labels.filter((name) => name !== "Nudity").slice(0, 12),
     platforms: [...(item.platforms?.windows ? ["windows" as const] : []), ...(item.platforms?.mac ? ["mac" as const] : [])],
     comingSoon: coming, releaseDate: date, releaseTimestamp: dated ? stamp : undefined,
     ...(Number.isSafeInteger(total) && total >= 0 && share >= 0 && share <= 100 ? { reviews: { positive: Math.round((total * share) / 100), total, summary: String(review.review_score_label || "Not Enough Reviews").slice(0, 100) }, reviewsSource: "Steam", reviewsUpdated: now } : {}),
-    reviewsChecked: now, price: item.is_free ? "Free" : item.best_purchase_option?.formatted_final_price,
+    reviewsChecked: now, price: item.is_free ? "Free" : item.best_purchase_option?.formatted_final_price, ...discount(item),
     controller: controllers.includes(28) ? "full" : controllers.includes(18) ? "partial" : "none",
     content: !Array.isArray(item.content_descriptorids) ? "uncertain" : item.content_descriptorids.some((n: number) => [3, 4].includes(n)) ? "explicit" : "allowed",
     updated: now,

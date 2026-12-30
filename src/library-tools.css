@@ -26,18 +26,6 @@
 .library-management .actions {
   flex-wrap: wrap;
 }
-.storage-row {
-  padding: 22px 0;
-  border-top: 1px solid #ffffff18;
-  margin-top: 18px;
-}
-.storage-row code {
-  overflow-wrap: anywhere;
-}
-.storage-row .actions {
-  flex-wrap: wrap;
-  margin: 16px 0;
-}
 .context-menu-backdrop {
   position: fixed;
   inset: 0;
