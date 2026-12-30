@@ -1,5 +1,5 @@
 // Plays through Hearth mode with a simulated controller. Parts are independent and
-// can run at the same time: home, inputs, pages, screen (default: all).
+// can run at the same time: home, inputs, pages, bluetooth, screen (default: all).
 // Uses throwaway data; only "screen" briefly goes full screen.
 import {electron} from './authenticated-electron.mjs';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
@@ -41,6 +41,12 @@ try{
  if(wants('home')){
   assert.equal(await page.locator('.v2-sidebar').count(),0);
   assert.match(await page.locator('.hearth-hints').innerText(),/Menu[\s\S]*Play[\s\S]*Select/);await page.waitForTimeout(700);await shot('home');
+  // Changing tabs or clicking before any other move must not throw the player back to the first game.
+  const open=()=>page.locator('.hearth-tabs [aria-selected=true]').innerText(),view=()=>page.evaluate(()=>{const r=document.activeElement.getBoundingClientRect();return r.top>=50&&r.bottom<=innerHeight-30;});
+  await press('rb');await page.waitForTimeout(400);assert.equal(await open(),'Achievements');assert.equal(await focused(),'Achievements');await press('lb');await page.waitForTimeout(400);assert.equal(await focused(),"What's new");
+  await press('up');await focus(/fixture|played/);await page.evaluate(()=>document.querySelector('[data-nav-top] .card-open').focus());await press('down');await focus(/What's new/,'tabs below the first game');
+  for(let i=0;i<2;i++){const was=await focused();await press('down');await page.waitForTimeout(900);assert.notEqual(await focused(),was);assert.ok(await view(),'Selected but off screen: '+await focused());}
+  await page.evaluate(()=>dispatchEvent(new CustomEvent('hearth-restart')));await focus(/Local fixture/);await page.locator('.hearth-tabs button').nth(2).click();await page.waitForTimeout(500);assert.equal(await focused(),'For you');await press('lb','lb');await page.evaluate(()=>dispatchEvent(new CustomEvent('hearth-restart')));await focus(/Local fixture/);await page.waitForTimeout(400);
   await press('right');await focus(/Portal 2/);assert.equal(await page.evaluate(()=>document.querySelector('.v2-main').scrollTop),0,'The artwork stays in view along the first row');await until(async()=>/Portal 2/.test(await page.locator('.hearth-stage').innerHTML()),'stage follows focus');await shot('home-focused');
   await press('down');await focus(/What's new|Achievements|For you/);await press('rb');await until(async()=>await page.locator('.hearth-tabs [aria-selected=true]').innerText()==='Achievements','RB switches tab');await press('rb');await shot('home-tabs');await press('down');assert.ok(!/For you/.test(await focused()));
   // Details, then back to exactly the same place.
@@ -60,8 +66,8 @@ try{
   await page.locator('[data-page="Library"]').waitFor();await until(async()=>await page.locator('.v2-card').count()===1,'search result');await until(async()=>/Portal 2/.test(await focused()),'result focus');
   await press('y');await dialog('On-screen keyboard').waitFor();await press('b');await dialog('On-screen keyboard').waitFor({state:'detached'});assert.equal(await page.getByLabel('Search games').inputValue(),'port');
   await goto('Library');await page.waitForFunction(()=>document.querySelectorAll('.v2-card').length>=9);await shot('library');
-  for(let i=0;i<3;i++)await press('rb');await until(async()=>await page.locator('.filters [aria-selected=true]').innerText()==='Controller support','filter tabs');const some=await page.locator('.v2-card').count();assert.ok(some>0&&some<9);
-  await press('lb','lb','lb');await press('down');await seek('right',/^(name|Sort)/i,4).catch(()=>{});await page.getByLabel('Sort',{exact:true}).focus();await press('a');await dialog('Sort').waitFor();await focus(/Name/);await shot('picker');await press('down','a');await dialog('Sort').waitFor({state:'detached'});assert.equal(await page.getByLabel('Sort',{exact:true}).inputValue(),'played');
+  for(let i=0;i<3;i++)await press('rb');await until(async()=>/^Not installed/.test(await page.locator('.filters [aria-selected=true]').innerText()),'filter tabs');const some=await page.locator('.v2-card').count();assert.ok(some>0&&some<9);
+  await press('lb','lb','lb');await press('down');await seek('right',/^(name|Sort)/i,4).catch(()=>{});await page.getByLabel('Sort',{exact:true}).focus();await press('a');await dialog('Sort').waitFor();await focus(/Name/);await shot('picker');await press('down','a');await dialog('Sort').waitFor({state:'detached'});assert.equal(await page.getByLabel('Sort',{exact:true}).inputValue(),'recent');
   // A Windows file dialog becomes a browser the controller can use.
   await page.locator('.card-open').filter({hasText:'Portal 2'}).focus();await press('view');await seek('down',/Manage collections/);await press('a');const manage=page.locator('dialog.library-management[open]');await manage.waitFor();
   await manage.getByRole('button',{name:/cover/i}).first().focus();await press('a');await dialog('File browser').waitFor();await focus(/Desktop/,'first folder');await shot('files');
@@ -75,24 +81,51 @@ try{
  }
  if(wants('pages')){
   const seen=[];
-  for(const name of ['Library','Steam Library','Achievements','All Games','Coming Soon','Top Sellers','Downloads','Feedback','Settings','Updates']){
+  for(const name of ['Library','Achievements','All Games','Coming Soon','Top Sellers','Downloads','Feedback','Settings','Updates']){
    await goto(name);await until(async()=>await focused()!=='','focus on '+name);if(['Settings','Achievements','Downloads'].includes(name))await shot('page-'+name.toLowerCase());
    if(name==='Settings'){
-    // Every enabled control on the longest page has to be reachable.
-    const total=await page.evaluate(()=>{const all=[...document.querySelectorAll('.v2-page button,.v2-page input,.v2-page select,.v2-page summary')].filter(e=>!e.disabled&&e.checkVisibility()&&(e.tagName==='SUMMARY'||!e.closest('details:not([open])')));all.forEach((e,i)=>e.dataset.probe=i);window.reached=new Set();addEventListener('focusin',e=>{if(e.target.dataset.probe)reached.add(e.target.dataset.probe);});return all.length;});
-    await page.evaluate(()=>document.querySelector('.v2-page [data-probe="0"]').focus());
-    for(let i=0;i<total*3;i++){const at=await page.evaluate(()=>[reached.size,document.activeElement.dataset.probe]);if(at[0]>=total)break;for(let r=0;r<8;r++){const was=await focused(),y=await page.evaluate(()=>document.activeElement.dataset.probe);await press('right');if(await page.evaluate(()=>document.activeElement.dataset.probe)===y)break;}for(let r=0;r<8;r++){const y=await page.evaluate(()=>document.activeElement.dataset.probe);await press('left');if(await page.evaluate(()=>document.activeElement.dataset.probe)===y)break;}await press('down');if(await page.evaluate(()=>document.activeElement.dataset.probe)===at[1])break;}
-    const missed=await page.evaluate(()=>[...document.querySelectorAll('[data-probe]')].filter(e=>!reached.has(e.dataset.probe)).map(e=>(e.getAttribute('aria-label')||e.innerText||e.closest('label')?.innerText||e.placeholder||e.tagName).trim().slice(0,40)));
-    assert.deepEqual(missed,[],'Unreachable settings');seen.push(`Settings (${total} controls)`);
+    // Every enabled control of every section has to be reachable, and RB moves between sections.
+    let controls=0;
+    for(const section of ['General','Steam','Downloads','Achievements','Friends','Backups','About']){
+     await until(async()=>(await page.locator('.settings-layout [aria-selected=true]').innerText()).trim()===section,'section '+section);await page.waitForTimeout(250);
+     const total=await page.evaluate(()=>{window.stopProbe?.();const all=[...document.querySelectorAll('.settings-body button,.settings-body input,.settings-body select,.settings-body summary')].filter(e=>!e.disabled&&e.checkVisibility()&&(e.tagName==='SUMMARY'||!e.closest('details:not([open])')));document.querySelectorAll('[data-probe]').forEach(e=>delete e.dataset.probe);all.forEach((e,i)=>e.dataset.probe=i);window.reached=new Set();const on=e=>{if(e.target.dataset.probe)reached.add(e.target.dataset.probe);};addEventListener('focusin',on);window.stopProbe=()=>removeEventListener('focusin',on);return all.length;});
+     const at=()=>page.evaluate(()=>document.activeElement.dataset.probe);
+     if(total)await page.evaluate(()=>document.querySelector('[data-probe="0"]').focus());
+     for(let i=0;i<total*2&&await page.evaluate(()=>reached.size)<total;i++){const start=await at();for(const way of ['right','left'])for(let n=0;n<8;n++){const was=await at();await press(way);if(await at()===was)break;}await press('down');if(await at()===start)break;}
+     const missed=await page.evaluate(()=>[...document.querySelectorAll('[data-probe]')].filter(e=>!reached.has(e.dataset.probe)).map(e=>(e.getAttribute('aria-label')||e.innerText||e.placeholder||e.tagName).trim().slice(0,40)));
+     assert.deepEqual(missed,[],'Unreachable in '+section);controls+=total;if(section!=='About')await press('rb');
+    }
+    seen.push(`Settings (${controls} controls)`);
    }else seen.push(name);
   }
   await press('b');await page.locator('.hearth-home').waitFor();
   console.log('PASS: every page opens from the menu with focus placed: '+seen.join(', ')+'.');
  }
+ if(wants('bluetooth')){
+  // A pad the browser doesn't know, with the values a GameSir G7 Pro really sends over Bluetooth, next to a microphone that claims to be a pad.
+  await page.evaluate(()=>{Object.assign(pad,{id:'GameSir-G7 Pro (Vendor: 3537 Product: 1022)',index:1,mapping:'',axes:[.004,.004,.004,-1,-1,.004,0,0,0,3.286],buttons:Array.from({length:16},()=>({pressed:false,value:0}))});const mic={id:'DGM20 USB Microphone (Vendor: 352f Product: 0105)',index:0,connected:true,mapping:'',axes:[],buttons:Array.from({length:7},()=>({pressed:false,value:0}))};navigator.getGamepads=()=>[mic,pad,null,null];});
+  const top=()=>page.evaluate(()=>Math.round(document.querySelector('.v2-main').scrollTop)),wait=ms=>page.waitForTimeout(ms);
+  const tap=async(kind,at,value=1)=>{await page.evaluate(async([kind,at,value])=>{const wait=ms=>new Promise(r=>setTimeout(r,ms)),old=kind==='axis'?pad.axes[at]:0;if(kind==='axis')pad.axes[at]=value;else pad.buttons[at]={pressed:true,value:1};await wait(60);if(kind==='axis')pad.axes[at]=old;else pad.buttons[at]={pressed:false,value:0};},[kind,at,value]);await wait(750);};
+  await wait(500);await tap('axis',9,.143);await focus(/What's new/,'D-pad down reaches the tabs');assert.ok(await top()>100,'The page follows the selection');
+  await tap('axis',9,.143);const events=await top();assert.ok(events>300,'D-pad scrolls on to the next row');await wait(700);assert.equal(await top(),events,'Nothing pushes the page back up');
+  await tap('axis',9,-1);await tap('axis',9,-1);await focus(/played/);assert.equal(await top(),0);await tap('axis',9,-.429);await focus(/Portal 2/,'D-pad right');
+  await tap('axis',1,.97);await focus(/What's new/,'left stick down');await tap('axis',1,.97);assert.ok(await top()>300,'left stick scrolls down');
+  await page.evaluate(async()=>{pad.axes[5]=-1;await new Promise(r=>setTimeout(r,900));pad.axes[5]=.004;});assert.equal(await top(),0,'right stick up');await page.evaluate(async()=>{pad.axes[5]=1;await new Promise(r=>setTimeout(r,900));pad.axes[5]=.004;});assert.ok(await top()>400,'right stick down');
+  await page.evaluate(async()=>{pad.axes[4]=1;await new Promise(r=>setTimeout(r,300));pad.axes[4]=-1;});await shot('bluetooth');
+  await tap('button',7);assert.equal(await page.locator('.hearth-tabs [aria-selected=true]').innerText(),'Achievements','RB');await tap('button',6);assert.equal(await page.locator('.hearth-tabs [aria-selected=true]').innerText(),"What's new",'LB');
+  await tap('button',4);await dialog('On-screen keyboard').waitFor();await tap('button',1);await dialog('On-screen keyboard').waitFor({state:'detached'});await tap('button',11);await dialog('Menu').waitFor();await tap('button',1);await dialog('Menu').waitFor({state:'detached'});
+  await page.locator('[data-nav-top] .card-open').first().focus();await wait(300);await tap('button',10);await page.locator('.game-context-menu').waitFor();await tap('button',1);await page.locator('.game-context-menu').waitFor({state:'detached'});
+  await tap('button',3);await page.locator('.hearth-starting').waitFor();
+  console.log('PASS: a Bluetooth pad with its own numbering moves, scrolls and uses every button; a microphone is not a controller.');
+ }
  if(parts.includes('screen')){
   const state=()=>app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];return {full:w.isFullScreen(),zoom:w.webContents.getZoomFactor(),size:w.getContentSize()};});
   await until(async()=>(await state()).full,'full screen');await page.waitForTimeout(600);const s=await state();assert.ok(Math.abs(s.zoom-Math.min(s.size[0]/1280,s.size[1]/720))<.02,JSON.stringify(s));await page.screenshot({path:path.join(out,'screen.png')});
   await page.evaluate(()=>window.ember2.call('hearthMode',{on:false,onStart:true}));await until(async()=>!(await state()).full,'leaves full screen');await page.locator('.v2-sidebar').waitFor();
+  // A maximized window has to fill the display too, and come back maximized.
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].maximize());await page.waitForTimeout(500);await page.evaluate(()=>window.ember2.call('hearthMode',{on:true}));await until(async()=>(await state()).full,'full screen from maximized');await page.waitForTimeout(700);
+  assert.ok(await app.evaluate(({BrowserWindow,screen})=>{const c=BrowserWindow.getAllWindows()[0].getContentBounds(),d=screen.getDisplayMatching(c).bounds;return c.width===d.width&&c.height===d.height;}),'Hearth mode fills the display from a maximized window');
+  await page.evaluate(()=>window.ember2.call('hearthMode',{on:false}));await until(async()=>!(await state()).full,'leaves full screen');await until(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMaximized()),'maximized again');
   assert.deepEqual(await page.evaluate(()=>window.ember2.call('hearthPower',{action:'shutdown'})),{simulated:'shutdown'});
   console.log('PASS: real full screen fills the display at '+s.size.join('×')+' ('+s.zoom.toFixed(2)+'×) and returns to the desktop window.');
  }

@@ -62,10 +62,10 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page
     .locator("nav")
-    .getByTitle("Steam Library", { exact: true })
+    .getByTitle("Library", { exact: true })
     .click();
   await page
-    .getByRole("heading", { name: "Steam Library", exact: true })
+    .getByRole("heading", { name: "Library", exact: true })
     .waitFor();
   for (const title of Object.values(titles)) {
     const card = page

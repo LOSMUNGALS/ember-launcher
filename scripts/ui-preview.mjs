@@ -74,7 +74,7 @@ try {
   const shot = async (name) => { await settle(); await page.screenshot({ path: path.join(out, name + ".png") }); console.log("captured", name); };
   const nav = (name) => page.locator("nav").getByTitle(name, { exact: true });
   await shot("01-home");
-  for (const [i, name] of ["Steam Library", "Library", "All Games", "Coming Soon", "Top Sellers", "Downloads", "Settings"].entries()) {
+  for (const [i, name] of ["Library", "All Games", "Coming Soon", "Top Sellers", "Downloads", "Settings"].entries()) {
     await nav(name).click();
     await shot(String(i + 2).padStart(2, "0") + "-" + name.toLowerCase().replace(/ /g, "-"));
   }

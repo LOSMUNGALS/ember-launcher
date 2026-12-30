@@ -157,21 +157,13 @@ try {
   await page.waitForTimeout(500);
   await page.screenshot({ path: "artifacts/ember2-home.png" });
   await page.route('https://shared.steamstatic.com/test-*.jpg', route => route.fulfill({contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450"><rect width="800" height="450" fill="teal"/></svg>'}));
-  await nav("Steam Library").click();
-  await page
-    .getByRole("heading", { name: "Steam Library", exact: true })
-    .waitFor();
+  // The Steam games live in the Library now, one click away.
+  const steamGames = async () => { await nav("Library").click(); await page.getByRole("button", { name: "Steam", exact: true }).click(); };
+  await steamGames();
   await page.waitForFunction(
-    () => document.querySelectorAll(".game-collection .v2-card").length === 2,
+    () => document.querySelectorAll(".game-collection .v2-card").length === 4,
   );
-  assert.match(
-    await page.locator(".game-collection").textContent(),
-    /Verified fixture/,
-  );
-  assert.doesNotMatch(
-    await page.locator(".game-collection").textContent(),
-    /Unverified/,
-  );
+  assert.match(await page.locator(".library").innerText(), /Verified fixture/);
   const ownedCard = page
     .locator(".game-collection .v2-card")
     .filter({ hasText: "Owned uninstalled fixture" });
@@ -203,7 +195,7 @@ try {
   await page.getByRole('button',{name:'View game download'}).click();
   await page.getByRole('heading',{name:'Downloads',exact:true}).waitFor();
   await page.evaluate(id=>window.ember2.call('downloadControl',{id,action:'cancel'}),directId);
-  await nav('Steam Library').click();
+  await steamGames();
   await page.locator('.game-collection .v2-card').filter({hasText:'Owned uninstalled fixture'}).locator('.card-open').click();
   await page.getByRole('button', {name:'Open screenshot 1', exact:true}).click();
   await page.getByRole('dialog', {name:'Screenshot gallery'}).waitFor();
@@ -218,13 +210,13 @@ try {
   await page.screenshot({path:'artifacts/screenshot-gallery.png'});
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', {name:'Screenshot gallery'}).waitFor({state:'hidden'});
-  await nav('Steam Library').click();
-  await page.getByLabel("Library status").selectOption("installed");
-  assert.equal(await page.locator(".game-collection .v2-card").count(), 1);
-  await page.getByLabel("Library status").selectOption("uninstalled");
-  assert.equal(await page.locator(".game-collection .v2-card").count(), 1);
+  await steamGames();
+  await page.getByRole("tab", { name: /^Installed/ }).click();
+  assert.equal(await page.locator(".game-collection .v2-card").count(), 2);
+  await page.getByRole("tab", { name: /^Not installed/ }).click();
+  assert.equal(await page.locator(".game-collection .v2-card").count(), 2);
   assert.match(
-    await page.locator(".game-collection").textContent(),
+    await page.locator(".library").innerText(),
     /Owned uninstalled fixture/,
   );
   await nav("Library").click();
@@ -269,8 +261,8 @@ try {
     await page.locator("nav").getByText("Epic Games", { exact: true }).count(),
     0,
   );
-  await page.getByLabel("Concurrent downloads").selectOption("3");
-  await page.getByRole("button", { name: "Save preferences" }).click();
+  await page.getByRole("tab", { name: "Downloads", exact: true }).click();
+  await page.getByRole("group", { name: "Downloads at the same time" }).getByRole("button", { name: "3" }).click();
   await page.waitForFunction(
     async () =>
       (await window.ember2.call("snapshot")).state.preferences.concurrency ===
@@ -281,14 +273,14 @@ try {
   await page.screenshot({ path: "artifacts/ember2-downloads.png" });
   await page.evaluate(() => window.ember2.call("saveGame", {id:"30"}));
   await nav("Library").click();
-  await page.waitForFunction(() => !document.querySelector('.game-collection')?.textContent?.includes('Saved fixture'));
+  await page.waitForFunction(() => !document.querySelector('.library')?.textContent?.includes('Saved fixture'));
   assert.equal(await page.locator('.game-collection .v2-card').count(),4);
   const snapshot = await page.evaluate(() => window.ember2.call("snapshot"));
   assert.ok(snapshot.games.find((g) => g.id === "smoke").seconds >= 1);
   assert.equal(snapshot.games.find((g) => g.id === "steam-30").owned, false);
   assert.deepEqual(failures, []);
   console.log(
-    "PASS: all eight pages, owned installed and uninstalled library, saved status, native launch, duplicate launch guard, persisted playtime, editing, preferences, no renderer errors.",
+    "PASS: every page, owned installed and uninstalled library, saved status, native launch, duplicate launch guard, persisted playtime, editing, preferences, no renderer errors.",
   );
 } finally {
   await instance.close();

@@ -160,7 +160,7 @@ try {
   await page.getByLabel("Search games").press("Enter");
   await page.getByLabel("Search games").fill("");
   const card = page
-    .locator(".v2-card")
+    .locator(".library .v2-card")
     .filter({ hasText: "Cyberpunk fixture" });
   await card.click({ button: "right" });
   await page
@@ -194,17 +194,18 @@ try {
   );
   await page.screenshot({ path: "artifacts/step2-library.png" });
   await card.locator(".card-open").click();
-  await page.getByText("85% positive", { exact: true }).waitFor();
+  await page.locator(".review-card").getByText("85%", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Manage game", exact: true }).click();
   await page.getByLabel("Hide from discovery", { exact: false }).check();
   await page.getByRole("button", { name: "Save game preferences" }).click();
   await page.getByTitle("Library", { exact: true }).click();
   assert.equal(await page.locator(".v2-card").count(), 0);
-  await page.getByLabel("Library status").selectOption("hidden");
+  await page.getByRole("tab", { name: /^Hidden/ }).click();
   await card.waitFor();
   await page.getByTitle("Settings", { exact: true }).click();
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k"); await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Search games"); await page.getByTitle("Settings",{exact:true}).click(); await page.getByRole("button", { name: "Scan installed games" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k"); await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Search games"); await page.getByTitle("Settings",{exact:true}).click(); await page.getByRole("tab", { name: "Downloads", exact: true }).click(); await page.getByRole("button", { name: "Scan installed games" }).click();
   await page.locator(".storage-row").waitFor();
+  await page.locator(".storage-row summary").first().click();
   if (process.platform === "win32") {
     await app.evaluate(({ dialog }, folder) => {
       dialog.showOpenDialog = async () => ({
@@ -271,6 +272,8 @@ try {
   const oldPersonalization=await page.evaluate(()=>window.ember2.call('displaySettings'));
   await assert.rejects(page.evaluate(()=>window.ember2.call('personalization',{reduceMotion:false})),/Invalid personalization/);
   assert.deepEqual(await page.evaluate(()=>window.ember2.call('displaySettings')),oldPersonalization);
+  await page.getByRole('tab',{name:'General',exact:true}).click();
+  await page.locator('input[role=switch][aria-label="High contrast"]:enabled').waitFor();
   await page.getByLabel('High contrast',{exact:true}).uncheck();
   await page.waitForFunction(()=>document.documentElement.dataset.contrast==='');
   await page.getByLabel('Reduce motion',{exact:true}).uncheck();
@@ -284,13 +287,14 @@ try {
     });
   });
   await page.evaluate(()=>window.ember2.call('rememberSearch',{query:'race check'}));
+  await page.getByRole('tab',{name:'Backups',exact:true}).click();
   await page.getByLabel('Game',{exact:true}).selectOption('library-fixture');
   await page.getByLabel('Game',{exact:true}).selectOption('race-two');
   await page.waitForTimeout(300);
-  const savePanel=page.locator('.settings-panel').filter({has:page.getByRole('heading',{name:'Save protection',exact:true})});
+  const savePanel=page.locator('.settings-panel').filter({has:page.getByRole('heading',{name:'Game saves',exact:true})});
   assert.ok((await savePanel.innerText()).includes('222 files'));assert.ok(!(await savePanel.innerText()).includes('111 files'));
   await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('ember2');ipcMain.handle('ember2',ipcMain.__auditOriginal);delete ipcMain.__auditOriginal});
-  await page.getByRole('heading',{name:'Save protection',exact:true}).scrollIntoViewIfNeeded();
+  await page.getByRole('heading',{name:'Game saves',exact:true}).scrollIntoViewIfNeeded();
   await page.screenshot({path:'artifacts/part4-save-protection.png'});
   await page.getByTitle('Feedback',{exact:true}).click();
   await page.getByRole('button',{name:'New post'}).click();
