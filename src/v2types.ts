@@ -99,6 +99,8 @@ export type DownloadStatus =
   | "completed"
   | "failed"
   | "canceled";
+/** Everything before `reach` is on disk, except the `gaps` ([start, end) byte ranges). */
+export interface DownloadSegments { reach: number; gaps: [number, number][] }
 export interface DownloadJob {
   installationState?: 'downloaded'|'extracting'|'installing'|'ready'|'needs-attention';
   installationError?: string;
@@ -122,6 +124,8 @@ export interface DownloadJob {
   attempts: number;
   priority: number;
   etag?: string;
+  /** Set while a file downloaded over several connections still has gaps. */
+  segments?: DownloadSegments;
   verified: boolean;
   installedGameId?: string;
 }

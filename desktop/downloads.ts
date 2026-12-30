@@ -3,11 +3,13 @@ import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { requestHttps, type HttpClient } from "./http";
+import type { IncomingMessage } from "node:http";
 import type { StateStore } from "./state";
 import type { DownloadJob, GamePackage } from "../src/v2types";
+import { rangeMatches, readPartial, Segmented, SEGMENTED_FROM, segmentsDone, strongTag } from "./segments";
 export async function hashFile(file: string) {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024 })) hash.update(chunk);
   return hash.digest("hex");
 }
 export function recoverDownload(job:DownloadJob){
@@ -33,7 +35,7 @@ export class DownloadManager {
     private store: StateStore,
     private changed: () => void,
     private client: HttpClient = requestHttps,
-    private options: {idleTimeoutMs?:number;retryDelayMs?:number} = {},
+    private options: {idleTimeoutMs?:number;retryDelayMs?:number;connections?:number} = {},
   ) {}
   file(job: DownloadJob, partial = false) {
     return path.join(
@@ -50,11 +52,12 @@ export class DownloadManager {
       // Return that file to verification rather than downloading it again.
       if(j.status==='paused'&&j.resumeOnStartup){
         const partial=await stat(this.file(j,true)).catch(()=>undefined),finished=await stat(this.file(j)).catch(()=>undefined);
-        if(!partial&&finished?.size===j.total)await rename(this.file(j),this.file(j,true));
+        if(!partial&&finished?.size===j.total){j.segments=undefined;await rename(this.file(j),this.file(j,true));}
       }
-      j.downloaded = await stat(this.file(j, j.status !== "completed"))
-        .then((s) => s.size)
-        .catch(() => 0);
+      if (j.status === "completed") {
+        j.segments = undefined;
+        j.downloaded = await stat(this.file(j)).then((s) => s.size).catch(() => 0);
+      } else Object.assign(j, await readPartial(this.file(j, true), j.segments));
     }
     await this.store.save();
   }
@@ -132,11 +135,12 @@ export class DownloadManager {
     job.attempts++;
     this.changed();
     try {
-      let offset = await stat(this.file(job, true))
-        .then((s) => s.size)
-        .catch(() => 0);
+      const partial = await readPartial(this.file(job, true), job.segments);
+      let offset = partial.downloaded;
+      job.segments = partial.segments;
       if (offset > job.total) {
         await rm(this.file(job, true), { force: true });
+        job.segments = undefined;
         offset = 0;
       }
       const disk = await statfs(this.root);
@@ -145,27 +149,21 @@ export class DownloadManager {
       job.downloaded = offset;
       await this.store.save();
       if (offset < job.total) {
+        // Where the first missing byte is: a gap left by an earlier connection, or the end of the file.
+        let start = job.segments?.gaps[0]?.[0] ?? offset;
         const headers: Record<string, string> = {};
-        if (offset) {
-          headers.Range = `bytes=${offset}-`;
-          if (job.etag) headers["If-Range"] = job.etag;
-        }
+        if (start || job.segments || job.total >= SEGMENTED_FROM) headers.Range = `bytes=${start}-`;
+        if (headers.Range && offset && strongTag(job.etag)) headers["If-Range"] = job.etag!;
         const response = await this.client(job.package.url, headers, signal);
+        response.on("error", () => {}); // Pausing before the first read must not surface as an app error.
         if (response.statusCode === 200) {
-          offset = 0;
+          offset = start = 0;
           job.downloaded = 0;
+          job.segments = undefined;
         } else if (response.statusCode === 206) {
-          const range = String(response.headers["content-range"] || "").match(
-            /^bytes (\d+)-(\d+)\/(\d+)$/,
-          );
-          if (
-            !range ||
-            Number(range[1]) !== offset ||
-            Number(range[3]) !== job.total ||
-            Number(range[2]) >= job.total
-          ) {
+          if (!rangeMatches(response, start, job.total)) {
             response.destroy();
-            throw Error("Invalid resume response; partial file preserved.");
+            throw Error(offset ? "Invalid resume response; partial file preserved." : "The file on the server does not match the registered size.");
           }
         } else {
           response.resume();
@@ -184,16 +182,35 @@ export class DownloadManager {
           typeof response.headers.etag === "string"
             ? response.headers.etag
             : undefined;
-        file = await open(this.file(job, true), offset ? "a" : "w", 0o600);
+        const segmented = !!job.segments || (job.total - offset >= SEGMENTED_FROM && (response.statusCode === 206 ||
+          (/\bbytes\b/i.test(String(response.headers["accept-ranges"])) && Number(response.headers["content-length"]) === job.total)));
+        file = await open(this.file(job, true), segmented ? (offset ? "r+" : "w+") : offset ? "a" : "w", 0o600);
         job.status = "downloading";
         job.lastProgress=new Date().toISOString();
-        idle=setTimeout(()=>response.destroy(Error('No download progress for 90 seconds. Connection interrupted; partial files preserved.')),this.options.idleTimeoutMs??90000);idle.unref();
+        const idleMs=this.options.idleTimeoutMs??90000;
+        if(!segmented){idle=setTimeout(()=>response.destroy(Error('No download progress for 90 seconds. Connection interrupted; partial files preserved.')),idleMs);idle.unref();}
         let sample = Date.now(),
           bytes = 0,
           lastSaved = Date.now();
         this.changed();
-        for await (const chunk of response) {
-          idle.refresh();
+        const received = (count: number) => {
+          job.downloaded += count;
+          bytes += count;
+          const now = Date.now();
+          if (now - sample < 250) return;
+          job.lastProgress=new Date(now).toISOString();
+          job.speed = bytes / ((now - sample) / 1000);
+          job.averageSpeed = job.averageSpeed
+            ? job.averageSpeed * 0.7 + job.speed * 0.3
+            : job.speed;
+          job.eta = (job.total - job.downloaded) / job.averageSpeed;
+          bytes = 0;
+          sample = now;
+          this.changed();
+        };
+        if (segmented) await this.segmented(job, file, response, start, received, idleMs, signal);
+        else for await (const chunk of response) {
+          idle!.refresh();
           if (signal.aborted) throw Error("Interrupted");
           const buffer = Buffer.from(chunk);
           if (job.downloaded + buffer.length > job.total) {
@@ -209,23 +226,10 @@ export class DownloadManager {
             );
             written += result.bytesWritten;
           }
-          job.downloaded += buffer.length;
-          bytes += buffer.length;
-          const now = Date.now();
-          if (now - sample >= 250) {
-            job.lastProgress=new Date(now).toISOString();
-            job.speed = bytes / ((now - sample) / 1000);
-            job.averageSpeed = job.averageSpeed
-              ? job.averageSpeed * 0.7 + job.speed * 0.3
-              : job.speed;
-            job.eta = (job.total - job.downloaded) / job.averageSpeed;
-            bytes = 0;
-            sample = now;
-            this.changed();
-          }
-          if (now - lastSaved > 5000) {
+          received(buffer.length);
+          if (Date.now() - lastSaved > 5000) {
             await this.store.save();
-            lastSaved = now;
+            lastSaved = Date.now();
           }
         }
         await file.sync();
@@ -243,6 +247,7 @@ export class DownloadManager {
       if (signal.aborted) throw Error("Interrupted");
       if (hash !== job.package.sha256) {
         await rm(this.file(job, true), { force: true });
+        job.segments = undefined;
         job.downloaded = 0;
         throw Error(
           "SHA-256 mismatch. Corrupt package removed; installation is blocked.",
@@ -285,6 +290,40 @@ export class DownloadManager {
       this.changed();
     }
   }
+  /** Downloads the rest of a file over several connections, keeping a saved map of what is still missing. */
+  private async segmented(job: DownloadJob, file: Awaited<ReturnType<typeof open>>, response: IncomingMessage, start: number, received: (bytes: number) => void, idleMs: number, signal: AbortSignal) {
+    const tag = strongTag(job.etag);
+    const from = job.segments ?? { reach: job.downloaded, gaps: [] };
+    const transfer = new Segmented({
+      file, total: job.total, from, first: { response, at: start },
+      connections: this.options.connections ?? 10,
+      request: (a, b) => this.client(job.package.url, { Range: `bytes=${a}-${b - 1}`, ...(tag ? { "If-Range": tag } : {}) }, signal),
+      received, stallMs: Math.min(idleMs, 30000), retryMs: this.options.retryDelayMs ?? 1000, signal,
+    });
+    // Saved before the first write, so a crash never leaves a hole that looks like finished data.
+    job.segments = from;
+    await this.store.save();
+    let saving: Promise<void> | undefined;
+    const checkpoint = async () => {
+      const state = transfer.state();
+      await file.datasync();
+      job.segments = state;
+      await this.store.save();
+    };
+    const timer = setInterval(() => { saving ??= checkpoint().catch(() => {}).finally(() => { saving = undefined; }); }, 5000);
+    try {
+      await transfer.run();
+    } finally {
+      clearInterval(timer);
+      await saving;
+      const state = transfer.state();
+      await file.truncate(state.reach);
+      await file.datasync();
+      job.segments = state.gaps.length ? state : undefined;
+      job.downloaded = segmentsDone(state);
+      await this.store.save();
+    }
+  }
   async control(id: string, action: string) {
     const job = this.store.data.downloads.find((j) => j.id === id);
     if (!job) throw Error("Download not found.");
@@ -299,6 +338,7 @@ export class DownloadManager {
       await this.active.get(id)?.promise;
       if (action === "cancel") {
         await rm(this.file(job, true), { force: true });
+        job.segments = undefined;
         job.downloaded = 0;
       }
     } else if (action === "resume" || action === "retry") {
