@@ -37,13 +37,15 @@ import { steamCoverSources } from "./steam-covers";
 import { UsersPage, FriendsPage, SocialPreferences } from "./SocialPages";
 import { ProfilePage } from "./Profile";
 import { ChatWindow } from "./Chat";
+import { AwardsPage, EventGamePage, EventHero, EventsPage, SalePage } from "./EventPages";
+import { events, isLive, liveEvents } from "./event-data";
 import { Avatar, cleanError, profileTheme, useSocial } from "./people";
 import "./ember.css";
 import "./social.css";
 const navigation = [
   ["", ["Home"]],
   ["Library", ["Library", "Steam Library", "Achievements"]],
-  ["Discover", ["All Games", "Coming Soon", "Top Sellers"]],
+  ["Discover", ["All Games", "Coming Soon", "Top Sellers", "Events"]],
   ["Social", ["Users", "Friends"]],
   ["Ember", ["Downloads", "Feedback", "Settings"]],
 ] as const;
@@ -55,6 +57,7 @@ const icons: Record<string, IconName> = {
   "All Games": "compass",
   "Coming Soon": "calendar",
   "Top Sellers": "trending",
+  Events: "ticket",
   Users: "users",
   Friends: "friends",
   Downloads: "download",
@@ -62,7 +65,7 @@ const icons: Record<string, IconName> = {
   Settings: "settings",
 };
 /** Pages where the game search in the top bar would only get in the way. */
-const ownSearch = ["Settings", "Downloads", "Users", "Friends", "Profile"];
+const ownSearch = ["Events", "Settings", "Downloads", "Users", "Friends", "Profile"];
 const compact = (n: number) => n.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const statusFilters = [["all", "All games"], ["installed", "Installed"], ["favorite", "Favorites"], ["controller", "Controller support"], ["uninstalled", "Not installed"], ["owned", "Owned"], ["saved", "Saved"], ["playing", "Playing"], ["finished", "Finished"], ["backlog", "Backlog"], ["hidden", "Hidden"]];
 const percent = (m?: CatalogGame) =>
@@ -140,7 +143,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     [rankLimit, setRankLimit] = useState(20),
     [showFilters, setShowFilters] = useState(false),
     [guide, setGuide] = useState(false),
-    [starting, setStarting] = useState<string>();
+    [starting, setStarting] = useState<string>(),
+    [eventId, setEventId] = useState("");
   const mainRef = useRef<HTMLElement>(null);
   const social = useSocial(), [profileId, setProfileId] = useState(user.id), [profileFrom, setProfileFrom] = useState(""), [profileAccent, setProfileAccent] = useState("");
   const [chats, setChats] = useState<number[]>([]), [activeChat, setActiveChat] = useState(0), [chatShown, setChatShown] = useState(false);
@@ -154,7 +158,9 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   const me = social.data?.me || { id: user.id, name: user.displayName || user.username, role: user.role, avatar: 0, accent: "" };
   const socialCount = (social.data?.incoming.length || 0) + (social.data?.friends.reduce((sum, f) => sum + f.unread, 0) || 0);
   // Every page and game opens at the top, not at the previous page's scroll position.
-  useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [page, detail, profileId]);
+  // Only event pages are long lists to browse, so those pick up where they were left.
+  const eventScroll = useRef(0);
+  useEffect(() => { mainRef.current?.scrollTo({ top: page === "Events" && eventId && !detail ? eventScroll.current : 0 }); }, [page, detail, profileId, eventId]);
   const latestSnapshot = useRef<V2Snapshot | undefined>(undefined);
   const refreshTask = useRef<Promise<void> | undefined>(undefined);
   const refresh = useCallback(() => {
@@ -269,6 +275,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   const navigate = (next: string) => {
     if(next==='Updates')setUpdatesVisit(n=>n+1);
     if(next==="Profile"){setProfileId(user.id);setProfileFrom("");}
+    eventScroll.current=0;setEventId("");
     setPage(next);
     setDetail(undefined);
     setSearch("");
@@ -294,7 +301,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     return () => { clearTimeout(timer); window.removeEventListener("blur", clear); };
   }, [starting]);
   const hearthBack = useRef(() => {});
-  hearthBack.current = () => { if (detail) setDetail(undefined); else if (page !== "Home") navigate(page === "Profile" && profileFrom ? profileFrom : "Home"); };
+  hearthBack.current = () => { if (detail) setDetail(undefined); else if (page === "Events" && eventId) navigate("Events"); else if (page !== "Home") navigate(page === "Profile" && profileFrom ? profileFrom : "Home"); };
   useEffect(() => {
     if (!snap?.hearth) { setGuide(false); return; }
     const back = () => hearthBack.current(), menu = (event: Event) => { event.preventDefault(); setGuide(true); };
@@ -303,7 +310,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     return () => { window.removeEventListener("hearth-back", back); window.removeEventListener("hearth-menu", menu); };
   }, [snap?.hearth]);
   const filteredDiscovery=filter!=='all'||genre!=='all'||platform!=='all'||rating>0||reviewCount>0||year!=='all';
-  const home=useMemo(()=>{if(!snap)return;const hidden=new Set(snap.games.filter(g=>g.hidden).flatMap(g=>[g.steamId,g.catalogId].filter(Boolean)));const catalog=Object.fromEntries(Object.entries(snap.state.catalog).filter(([id,game])=>!hidden.has(id)&&!hidden.has(game.steamAppId||game.appId)));return homeSelection(snap.games.filter(g=>!g.hidden),catalog,snap.state.preferences,snap.state.visits,snap.running)},[snap]);
+  const home=useMemo(()=>{if(!snap)return;const hidden=new Set(snap.games.filter(g=>g.hidden).flatMap(g=>[g.steamId,g.catalogId].filter(Boolean)));const catalog=Object.fromEntries(Object.entries(snap.state.catalog).filter(([id,game])=>!hidden.has(id)&&!hidden.has(game.steamAppId||game.appId)));return homeSelection(snap.games.filter(g=>!g.hidden),catalog,snap.state.preferences,snap.state.visits,snap.running,liveEvents(Date.now()))},[snap]);
   const gamesByCatalog=useMemo(()=>{
     const index=new Map<string,Game>();
     for(const game of snap?.games||[])for(const id of [game.steamId,game.catalogId])if(id)index.set(id,game);
@@ -357,11 +364,15 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       : g?.saved && !g.owned
         ? "Saved"
         : "Not installed";
+  const visitEvent = (id: string) => { navigate("Events"); setEventId(id); };
+  const event = page === "Events" ? events.find((e) => e.id === eventId && isLive(e, clock)) : undefined;
+  const openEventGame = (id: string) => open(gamesByCatalog.get(id)?.id || (id.startsWith("event-") ? id : "steam-" + id));
   const open = (id: string) => {
+    if (page === "Events" && !detail) eventScroll.current = mainRef.current?.scrollTop || 0;
     setDetail(id);
     setError("");
   };
-  const { recommendations, recent, recentPick, heroGame, heroMeta, discover } =
+  const { recommendations, recent, recentPick, heroGame, heroMeta, discover, heroEvent } =
     home!;
   const heroId =
     heroGame?.id || (heroMeta ? "steam-" + heroMeta.appId : undefined);
@@ -567,7 +578,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     ["Platforms", selectedMeta?.platforms.map(p => p === "mac" ? "macOS" : "Windows").join(", ") || (game?.store === "local" ? "This computer" : "Unknown")],
   ] : [];
   return (
-    <div className={"v2-app " + (hearth ? "hearth" : collapsed ? "compact" : "")} style={{ "--theme": theme, ...(page === "Profile" && !detail ? profileTheme(profileAccent) : {}) } as React.CSSProperties}>
+    <div className={"v2-app " + (hearth ? "hearth" : collapsed ? "compact" : "") + (event && !detail ? " theme-" + event.page : "")} style={{ "--theme": theme, ...(page === "Profile" && !detail ? profileTheme(profileAccent) : {}) } as React.CSSProperties}>
       {!hearth && <aside className="v2-sidebar">
         <div className="sidebar-head">
           <button className="brand" onClick={() => navigate("Home")} aria-label="Ember home">
@@ -658,8 +669,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             <button className="icon-button" aria-label="Dismiss" title="Dismiss" onClick={() => setError("")}><Icon name="x" size={16} /></button>
           </div>
         )}
-        <div className={"v2-page" + (detail ? " is-detail" : "")} key={detail || (page === "Profile" ? "profile-" + profileId : page)} data-page={detail || (page === "Profile" ? "profile-" + profileId : page)}>
-          {detail ? (
+        <div className={"v2-page" + (detail ? " is-detail" : "")} key={detail || (page === "Profile" ? "profile-" + profileId : page + (event?.id || ""))} data-page={detail || (page === "Profile" ? "profile-" + profileId : page)}>
+          {detail?.startsWith("event-") ? <EventGamePage id={detail} onError={setError} /> : detail ? (
             <>
               <section className={"detail-hero" + (detailArt ? "" : " no-art")}>
                 {detailArt && <div className="hero-art" style={{ backgroundImage: `url("${detailArt}"), url("${selectedMeta?.cover || selectedMeta?.portrait || ""}")` }} />}
@@ -700,16 +711,18 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                 </aside>
               </div>
             </>
-          ) : page === "Users" ? <UsersPage state={social} onProfile={openProfile} onChat={openChat} />
+          ) : page === "Events" ? (event?.page === "awards" ? <AwardsPage event={event} onBack={() => navigate("Events")} onOpen={openEventGame} />
+            : event ? <SalePage event={event} now={clock} onBack={() => navigate("Events")} onOpen={openEventGame} /> : <EventsPage now={clock} onVisit={visitEvent} />)
+          : page === "Users" ? <UsersPage state={social} onProfile={openProfile} onChat={openChat} />
           : page === "Friends" ? <FriendsPage state={social} onProfile={openProfile} onChat={openChat} onUsers={() => navigate("Users")} />
           : page === "Profile" ? <ProfilePage id={profileId} self={profileId === user.id} state={social} ready={snap.socialReady === true} from={profileFrom} onBack={() => navigate(profileFrom)} onTheme={setProfileAccent} onChat={openChat}
               onReady={async () => { await window.ember2.call("socialSettings", { ready: true }); await refresh(); }} onGame={(g) => { if (g.appId) open(gamesByCatalog.get(g.appId)?.id || "steam-" + g.appId); }} />
           : page === "Feedback" ? <Feedback admin={user.role === "admin"} /> : page === "Updates" ? <Updates admin={user.role === "admin"} onRead={readAnnouncements} refreshSignal={updatesVisit} /> : page === "Home" && hearth ? (
             <HearthHome games={games.filter(belongsInLibrary)} catalog={state.catalog} revision={snap.achievementsRevision} recommendations={recommendations} coming={state.charts?.coming?.games.map((m) => state.catalog[m.steamAppId || m.appId] || state.catalog[m.appId] || m) || []}
-              card={card} describe={(g) => [running(g) ? "Running now" : status(g), playedSeconds(g) > 0 ? hours(playedSeconds(g)) + " played" : "", last(g) ? "last played " + relativeDay(last(g)) : ""].filter(Boolean).join(" · ")} onOpen={open} onPage={navigate} />
+              card={card} describe={(g) => [running(g) ? "Running now" : status(g), playedSeconds(g) > 0 ? hours(playedSeconds(g)) + " played" : "", last(g) ? "last played " + relativeDay(last(g)) : ""].filter(Boolean).join(" · ")} onOpen={open} onPage={navigate} now={clock} onEvent={visitEvent} />
           ) : page === "Home" ? (
             <>
-              <section className={"home-hero" + (heroArt ? "" : " no-art")}>
+              {heroEvent ? <EventHero event={heroEvent} now={clock} onVisit={visitEvent} /> : <section className={"home-hero" + (heroArt ? "" : " no-art")}>
                 {heroArt && <div className="hero-art" style={{ backgroundImage: `url("${heroArt}"), url("${heroMeta?.cover || heroMeta?.portrait || ""}")` }} />}
                 <div className="hero-body">
                   <p className="kicker">{discover ? "Something new for you" : recentPick ? "Continue playing" : heroGame ? "From your library" : "Welcome to Ember"}</p>
@@ -733,7 +746,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                     {!heroId && <button onClick={() => void call("addGame")}><Icon name="plus" size={16} />Add a game</button>}
                   </div>
                 </div>
-              </section>
+              </section>}
               <dl className="home-stats">
                 {([
                   ["Games", games.length],

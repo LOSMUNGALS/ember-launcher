@@ -40,6 +40,9 @@ import { hearthZoom, imageExtensions, listFolder, NewsReader, readAttachment, ru
 import type { HearthPrompt } from "../src/hearth-types";
 import { DayLog, SocialClient, currentLobby, describeMessage, joinLink, playedGames } from "./social";
 import { StoreItems, realName } from "./store-items";
+import { SalePicker } from "./sale-picks";
+import { events, isLive } from "../src/event-data";
+import { awardGames } from "../src/event-data/tga2026";
 import { InviteWindow } from "./invite-window";
 import { inviteKeys, type CurrentGame, type SocialEvent, type SocialSettings } from "../src/social-types";
 import { AchievementTracker } from "./achievements";
@@ -551,6 +554,7 @@ else
         overlay.show(events.map((event) => popupCard(event, event.kind === "everflame" ? heroArt(event.appId) : undefined)));
       const store = new StoreItems(path.join(root, "store-items.json"), steamJson);
       await store.load();
+      const sale = new SalePicker(path.join(root, "sale-picks.json"), steamJson);
       const achievements = new AchievementTracker(root, {
         nameOf: (id) => store.name(id),
         roots: steamFolders,
@@ -1142,6 +1146,20 @@ else
             return gameDetail(appId(p.id));
           case "achievements":
             return achievements.detail(appId(p.id), p.force === true);
+          case "salePicks": {
+            const event = events.find((e) => e.id === p.id && e.page === "sale");
+            if (!event || !isLive(event, Date.now())) throw Error("This event has ended.");
+            const { region, minimumPositive } = state.data.preferences;
+            return sale.picks(event, { games: library.data.games, owned: state.data.ownership.ids, region, minimumPositive, mac: process.platform === "darwin" });
+          }
+          case "eventLink": {
+            // Only the addresses that ship with Ember can be opened.
+            const site = Object.hasOwn(awardGames, String(p.id)) ? awardGames[String(p.id)].site : undefined;
+            if (!site || !/^https:\/\//.test(site)) throw Error("This game has no official site.");
+            if (process.env.EMBER_DATA_DIR) return { link: site };
+            await shell.openExternal(site);
+            return { link: site };
+          }
           case "gameNews": {
             const wanted = new Set((Array.isArray(p.ids) ? p.ids : []).slice(0, 10).map(appId));
             return news.read(library.data.games.flatMap((g) => (g.steamId && wanted.delete(g.steamId) ? [{ appId: g.steamId, name: g.name }] : [])));
@@ -1549,7 +1567,7 @@ else
         try {
           return await action(type, p);
         } finally {
-          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt'].includes(type)) changed();
+          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt','salePicks','eventLink'].includes(type)) changed();
         }
       });
       ipcMain.handle("ember-prompt-reply", (event, id, value) => {

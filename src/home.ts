@@ -2,6 +2,8 @@ import { belongsInLibrary, dismissedDiscovery } from "./library-membership";
 import type { Game } from "./types";
 import type { CatalogGame, Preferences } from "./v2types";
 import { quality, recommendationScore } from "./recommendations";
+import { homeTurn } from "./event-data";
+import type { EmberEvent } from "./event-data/types";
 export const lastActivity = (g: Game) =>
   Math.max(
     g.steam?.lastPlayed ? g.steam.lastPlayed * 1000 : 0,
@@ -16,6 +18,7 @@ export function homeSelection(
   preferences: Preferences,
   visits: number,
   running: string[] = [],
+  live: EmberEvent[] = [],
 ) {
   const dismissedIds = new Set(games.filter(dismissedDiscovery).map(g => g.steamId || g.catalogId));
   games = games.filter(belongsInLibrary);
@@ -52,7 +55,7 @@ export function homeSelection(
         Number(Boolean(b.installed)) - Number(Boolean(a.installed)) ||
         a.id.localeCompare(b.id),
     );
-  const rotation = Math.floor(Math.max(0, visits - 1) / 2);
+  const { show, round: rotation } = homeTurn(visits, live);
   const discovery = [...new Map(Object.values(catalog).filter(m=>!playedIds.has(m.steamAppId||m.appId)&&!dismissedIds.has(m.steamAppId||m.appId)&&quality(m,preferences)).map(m=>[m.steamAppId||m.appId,m])).values()];
   const newGame = !discovery.length && candidates.length
     ? candidates[rotation % candidates.length]
@@ -64,12 +67,14 @@ export function homeSelection(
       ? discovery[rotation % discovery.length]
       : undefined;
   const discover =
-    Boolean(newGame || discoveryMeta) && (!recentPick || visits % 2 === 0);
+    Boolean(newGame || discoveryMeta) && (!recentPick || show === "new");
+  // The banner belongs to the event this time; the rest of Home stays the same.
+  if (typeof show === "object") return { recommendations, recent, recentPick, heroGame: undefined, heroMeta: undefined, discover: false, heroEvent: show };
   const heroGame = discover ? newGame : recentPick;
   const heroMeta = discover
     ? discoveryMeta
     : heroGame?.catalogId||heroGame?.steamId
       ? catalog[(heroGame.catalogId||heroGame.steamId)!]
       : undefined;
-  return { recommendations, recent, recentPick, heroGame, heroMeta, discover };
+  return { recommendations, recent, recentPick, heroGame, heroMeta, discover, heroEvent: undefined };
 }

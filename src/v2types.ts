@@ -179,7 +179,7 @@ export type V2Action =
   | "catalog"
   | "achievements" | "achievementOverview" | "achievementSettings" | "achievementTest"
   | "gameNews" | "hearthMode" | "hearthPower" | "hearthFiles" | "hearthImage"
-  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames" | "steamArt"
+  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames" | "steamArt" | "salePicks" | "eventLink"
   | "detail"
   | "detectInstall"
   | "rankings"

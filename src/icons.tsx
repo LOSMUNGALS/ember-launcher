@@ -7,6 +7,7 @@ const paths = {
   library: <><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></>,
   steam: <><circle cx="12" cy="12" r="8" /><circle cx="14.5" cy="9.5" r="2.5" /><path d="m4.5 14.5 5.2 2.1" /><circle cx="10.5" cy="16.8" r="1.6" /></>,
   compass: <><circle cx="12" cy="12" r="8" /><path d="m14.8 9.2-1.8 4.6-4.6 1.8 1.8-4.6z" /></>,
+  ticket: <><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h13A1.5 1.5 0 0 1 20 7.5v2.3a2.3 2.3 0 0 0 0 4.4v2.3a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5v-2.3a2.3 2.3 0 0 0 0-4.4z" /><path d="M14.5 6v2M14.5 11v2M14.5 16v2" /></>,
   calendar: <><rect x="4" y="5.5" width="16" height="14.5" rx="2" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></>,
   trending: <><path d="m4 16 5.5-5.5 3.5 3.5L20 7" /><path d="M15 7h5v5" /></>,
   download: <><path d="M12 4v11" /><path d="m7.5 10.5 4.5 4.5 4.5-4.5" /><path d="M5 19.5h14" /></>,

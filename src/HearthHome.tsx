@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Icon, type IconName } from "./icons";
 import { Layer } from "./Hearth";
+import { EventShelf } from "./EventPages";
 import { percentText, difficulty, type AchievementOverview } from "./achievement-types";
 import { lastActivity } from "./home";
 import type { Game } from "./types";
@@ -34,9 +35,9 @@ export function GuideMenu({ page, items, user, unread, downloads, onGo, onAdd, o
 }
 const ago = (time: number) => { const days = Math.floor((Date.now() - time) / 86400000); return days < 1 ? "Today" : days === 1 ? "Yesterday" : days < 30 ? days + " days ago" : new Date(time).toLocaleDateString(undefined, { dateStyle: "medium" }); };
 
-export function HearthHome({ games, catalog, revision, recommendations, coming, card, describe, onOpen, onPage }: {
+export function HearthHome({ games, catalog, revision, recommendations, coming, card, describe, onOpen, onPage, now, onEvent }: {
   games: Game[]; catalog: Record<string, CatalogGame>; revision?: number; recommendations: CatalogGame[]; coming: CatalogGame[];
-  card: (g: Game | undefined, m: CatalogGame | undefined) => React.ReactNode; describe: (g: Game) => string; onOpen: (id: string) => void; onPage: (page: string) => void;
+  card: (g: Game | undefined, m: CatalogGame | undefined) => React.ReactNode; describe: (g: Game) => string; onOpen: (id: string) => void; onPage: (page: string) => void; now: number; onEvent: (id: string) => void;
 }) {
   const recent = useMemo(() => {
     const playable = games.filter((g) => !g.hidden && lastActivity(g) > 0).sort((a, b) => lastActivity(b) - lastActivity(a));
@@ -70,6 +71,7 @@ export function HearthHome({ games, catalog, revision, recommendations, coming, 
         <button className="row-more" onClick={() => onPage(recent.length ? "Library" : "Settings")}><Icon name={recent.length ? "library" : "settings"} size={30} />{recent.length ? "All your games" : "Connect Steam"}</button>
       </div>
       <div className="hearth-tabs" role="tablist" data-nav-tabs="">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+      {tab === "news" && <EventShelf now={now} onVisit={onEvent} />}
       {tab === "news" && <section className="hearth-shelf">
         <h2>From your games</h2>
         {news?.length ? <div className="hearth-row news">{news.map((item) => (
