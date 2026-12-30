@@ -12,18 +12,20 @@
       "enabled": false,
       "usage": "reference_only",
       "file": "steamrip.json",
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     },
     {
       "id": "fitgirl",
-      "name": "fitgirl",
+      "name": "FitGirl",
       "source_url": "https://hydralinks.cloud/sources/fitgirl.json",
       "source_format": "json",
       "integration_status": "unverified",
       "enabled": false,
       "usage": "reference_only",
       "file": "fitgirlrepacks.json",
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     },
     {
       "id": "onlinefix",
@@ -34,7 +36,8 @@
       "enabled": false,
       "usage": "reference_only",
       "file": "onlinefix.json",
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     },
     {
       "id": "dodi",
@@ -45,7 +48,8 @@
       "enabled": false,
       "usage": "reference_only",
       "file": "dodi.json",
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     },
     {
       "id": "gog",
@@ -56,7 +60,8 @@
       "enabled": false,
       "usage": "reference_only",
       "file": "gog.json",
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     },
     {
       "id": "kaoskrew",
@@ -67,7 +72,8 @@
       "enabled": false,
       "usage": "reference_only",
       "file": "kaoskrew.json",
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     },
     {
       "id": "kazumi",
@@ -79,7 +85,8 @@
       "usage": "bundled_catalog",
       "file": "kazumi.json",
       "snapshot_only": true,
-      "catalog_revision": 6
+      "catalog_revision": 7,
+      "replace_catalog": true
     }
   ]
 }

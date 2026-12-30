@@ -65,6 +65,7 @@ export interface Preferences {
 }
 export interface PackageSource {
   bundledRevision?:number;
+  replaceBundledPackages?:boolean;
   legacyCommunity?: boolean;
   lastAttempt?: string;
   lastSuccess?: string;

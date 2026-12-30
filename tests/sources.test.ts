@@ -51,19 +51,31 @@ test('older JSON catalogs retain supported magnets and HTTPS host links without 
 });
 test('all seven bundled catalogs load and match titles for the download picker',async()=>{
  const sources=await bundledSources(path.resolve('data/catalogs'));
- assert.deepEqual(sources.map(s=>s.name),['SteamRip','fitgirl','onlinefix','DODI','GOG','KaOsKrew','Kazumi']);
+ assert.deepEqual(sources.map(s=>s.name),['SteamRip','FitGirl','onlinefix','DODI','GOG','KaOsKrew','Kazumi']);
  assert.ok(sources.every(s=>s.enabled&&s.packages.length>1000));
+ assert.ok(sources.every(s=>s.bundledRevision===7&&s.replaceBundledPackages));
  assert.ok(downloadOptions(sources,undefined,'Enshrouded','win32').length>0);
 });
-test('catalog bundle revision 6 restores missing catalogs without replacing source choices or saved releases',async()=>{
+test('current catalog revision restores missing feeds without replacing source choices or saved releases',async()=>{
  const supplied=await bundledSources(path.resolve('data/catalogs'));
  const existing={...supplied[0],id:'saved-steamrip-id',enabled:false,packages:[...supplied[0].packages,{id:'saved-old-release'} as any]};
- const restored=upgradeBundledSources([existing],supplied,5);
- assert.deepEqual(restored.map(s=>s.name),['SteamRip','fitgirl','onlinefix','DODI','GOG','KaOsKrew','Kazumi']);
+ const restored=upgradeBundledSources([existing],supplied,6);
+ assert.deepEqual(restored.map(s=>s.name),['SteamRip','FitGirl','onlinefix','DODI','GOG','KaOsKrew','Kazumi']);
  assert.equal(restored[0].id,'saved-steamrip-id');
  assert.equal(restored[0].enabled,false);
  assert.ok(restored[0].packages.some(p=>p.id==='saved-old-release'));
  assert.ok(restored.every(s=>s.packages.length>1000));
+});
+test('catalog replacement revision removes stale releases but preserves choices and custom sources',async()=>{
+ const supplied=await bundledSources(path.resolve('data/catalogs'));
+ const template=supplied.find(s=>s.name==='SteamRip')!;
+ const old={...template,id:'saved-steamrip-id',enabled:false,bundledRevision:6,packages:[{id:'stale-release'} as any]};
+ const incoming={...template,bundledRevision:7,replaceBundledPackages:true,packages:[{id:'current-release'} as any]};
+ const custom={...template,id:'custom-source',name:'My source',url:'https://example.com/custom.json',packages:[{id:'custom-release'} as any]};
+ const result=upgradeBundledSources([old,custom],[incoming],6);
+ assert.equal(result[0].id,'saved-steamrip-id');assert.equal(result[0].enabled,false);
+ assert.deepEqual(result[0].packages.map(p=>p.id),['current-release']);
+ assert.ok(result.some(s=>s.id==='custom-source'&&s.packages.some(p=>p.id==='custom-release')));
 });
 test('bundled refresh keeps disabled choices and remembered package records while restoring missing sources',()=>{
  const base={id:'old-id',name:'SteamRip',url:'https://example.com/steamrip.json',enabled:false,description:'',packages:[{id:'saved'} as any],bundledRevision:4};

@@ -5,9 +5,9 @@ import { isIP } from "node:net";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import directory from "./source-directory.json";
-// Revision 6 restores missing bundled sources for installs that previously
-// recorded the catalog upgrade without receiving every catalog file.
-export const BUNDLED_CATALOG_VERSION = 6;
+// Revision 7 installs the complete replacement snapshots supplied for each
+// bundled source, removing stale releases while retaining source choices.
+export const BUNDLED_CATALOG_VERSION = 7;
 
 /** Merge a new built-in catalog without losing local source identity, choices, or saved releases. */
 export function upgradeBundledSources(current: PackageSource[], supplied: PackageSource[], previousVersion: number) {
@@ -21,8 +21,12 @@ export function upgradeBundledSources(current: PackageSource[], supplied: Packag
       continue;
     }
     const old = result[index], ids = new Set(source.packages.map(p => p.id));
-    // Refresh empty or older catalogs, while keeping user enable/disable choices and old download records valid.
-    result[index] = { ...source, id: old.id, enabled: old.enabled, packages: [...source.packages, ...old.packages.filter(p => !ids.has(p.id))] };
+    const newerRevision = (source.bundledRevision || 3) > (old.bundledRevision ?? previousVersion);
+    const packages = source.replaceBundledPackages && newerRevision
+      ? source.packages
+      : [...source.packages, ...old.packages.filter(p => !ids.has(p.id))];
+    // Keep user source choices. Jobs keep their own package snapshots in download state.
+    result[index] = { ...source, id: old.id, enabled: old.enabled, packages };
   }
   return result;
 }
@@ -35,6 +39,7 @@ export async function bundledSources(root: string): Promise<PackageSource[]> {
     snapshotOrigin: row.snapshot_only ? "Bundled catalog (provider feed URL not supplied)" : "Bundled catalog",
     localSnapshot: row.snapshot_only === true,
     bundledRevision: row.catalog_revision,
+    replaceBundledPackages: row.replace_catalog === true,
   })));
 }
 export const sourceKey = (value: string) => { const u = httpsUrl(value); u.searchParams.delete('utm_source'); return u.href; };
@@ -225,6 +230,7 @@ export function safeMagnet(value: string) {
 
 export const defaultSources = (): PackageSource[] => directory.sources.map(row => ({
   ...configuredSource(row.name, row.source_url), localSnapshot: row.snapshot_only === true, bundledRevision: row.catalog_revision,
+  replaceBundledPackages: row.replace_catalog === true,
   id: "default-" + createHash("sha256").update(sourceKey(row.source_url)).digest("hex").slice(0, 16),
 }));
 
