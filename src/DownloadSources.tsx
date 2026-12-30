@@ -16,8 +16,8 @@ export function SourcePicker({sources,appId,title,platform,onClose,onChoose,onMa
   <div className="actions"><span className="muted">{rows.length} {rows.length===1?"package":"packages"}</span><button disabled={busy} onClick={()=>void act(onRefresh)}>Sync feeds</button><button onClick={onManage}>Manage feeds</button></div>
   {error&&<p role="alert">{error}</p>}
   <div className="download-options">{rows.slice(0,200).map(({s,p})=><button className="download-option" disabled={busy} key={s.id+p.id} onClick={()=>void act(()=>onChoose(s,p))}>
-    <strong>{p.title}</strong><span>{s.name} · {p.version} · {(p.bytes/1024**3).toFixed(1)} GB</span>
-    <small>Direct download · SHA-256 verified · {p.authorization.license}</small>
+    <strong>{p.title}</strong><span>{s.name}{p.version ? ` · ${p.version}` : ""} · {p.sizeLabel || (p.bytes ? (p.bytes/1024**3).toFixed(1)+' GB' : 'Size unknown')}{p.uploadDate&&Number.isFinite(Date.parse(p.uploadDate))?' · '+new Date(p.uploadDate).toLocaleDateString():''}</span>
+    <small>{p.transport === 'torrent' ? 'Torrent · download in Ember; piece hashes checked by the torrent protocol' : p.transport === 'host' ? `File host · ${new URL(p.url).hostname} · browser step required` : `Direct download · SHA-256 verified · ${p.authorization.license}`}</small>
   </button>)}</div>
   {!rows.length&&<p className="empty">No package from your enabled feeds matches this game on this platform. Sync your feeds or add one in Settings.</p>}
   {!rows.length&&<div className="source-diagnostics"><p>{sources.filter(s=>s.enabled).length} enabled feeds with {sources.filter(s=>s.enabled).reduce((count,s)=>count+s.packages.length,0).toLocaleString()} packages. Disabled feeds and packages for other platforms aren't shown.</p>{onReport&&<button onClick={onReport}>Report missing game</button>}</div>}
@@ -27,7 +27,7 @@ export function SourcePicker({sources,appId,title,platform,onClose,onChoose,onMa
 export function SourceSettings({sources,call}: {sources:PackageSource[];call:(action:any,p?:any)=>Promise<any>}) {
  const [url,setUrl]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const run=async(action:string,p?:any)=>{setBusy(true);setError('');try{await call(action,p)}catch(e){setError(String(e))}finally{setBusy(false)}};
- return <section className="settings-panel"><h2>Download sources</h2><p>Package feeds you are allowed to distribute. Every package needs an exact size, a SHA-256 hash and license details, so Ember can verify it before installing.</p>
+ return <section className="settings-panel"><h2>Download sources</h2><p>Ember includes the community JSON catalogs from earlier versions and supports publisher-verified package feeds. Community listings are provided by their publishers; Ember cannot verify their safety or distribution rights.</p>
  <div className="actions"><button disabled={busy} onClick={()=>void run('importSourceFile')}>Import feed file</button><button disabled={busy} onClick={()=>void run('syncSources')}>{busy?'Synchronizing…':'Sync all sources'}</button></div>
  <form className="inline-form" onSubmit={e=>{e.preventDefault();void run('addSource',{url}).then(()=>setUrl(''))}}><input aria-label="New source URL" type="url" required placeholder="https://example.com/source.json" value={url} onChange={e=>setUrl(e.target.value)} /><button disabled={busy}>Add source</button></form>
  {error&&<p role="alert">{error}</p>}{sources.map(s=><article className="source-package" key={s.id}><h3>{s.name} <span className="pill">{s.enabled?'Enabled':'Disabled'}</span></h3><p>{s.snapshotOrigin || (s.localSnapshot ? 'Local catalog' : s.updated ? 'Online catalog' : 'Not loaded')} · {s.packages.length.toLocaleString()} packages · {s.updated?new Date(s.updated).toLocaleString():'Not refreshed'}</p>

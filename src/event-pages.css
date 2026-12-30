@@ -1,0 +1,162 @@
+/* Events tab */
+.event-list { display: grid; gap: 22px; max-width: 1180px; }
+.event-card { overflow: hidden; border-radius: var(--radius-l); background: linear-gradient(105deg, #3a1a0b, #1f1511 60%); box-shadow: 0 0 0 1px #ff7b3a40 inset, 0 14px 34px #0006; }
+.event-card > header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 22px; background: linear-gradient(180deg, #5a2710, #451d0c); box-shadow: 0 1px 0 #ffffff1c inset, 0 2px 0 #0005; }
+.event-card h2 { font-size: 19px; min-width: 0; }
+.event-time { flex: none; color: #ffd9c2; font-size: 14px; }
+.event-time b { margin-left: 8px; color: #fff; font: 700 19px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.event-body { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); min-height: 236px; }
+.event-frame { position: relative; margin: 0; padding: 6px 7px 6px 0; background: linear-gradient(180deg, #ffd27a, #ff7b3a 55%, #d9561c); clip-path: polygon(0 0, 93% 0, 100% 50%, 93% 100%, 0 100%); }
+.event-frame > div { height: 100%; min-height: 224px; background: #100f0e center / cover; clip-path: polygon(0 0, 93% 0, 100% 50%, 93% 100%, 0 100%); }
+.event-copy { display: flex; flex-direction: column; justify-content: space-between; gap: 20px; padding: 24px 24px 22px 28px; }
+.event-copy p { color: #f7e9df; font-size: 16px; line-height: 1.55; max-width: 52ch; }
+.event-go { align-self: flex-end; min-width: 148px; min-height: 48px; font: 700 19px/1 var(--font-display); border-radius: var(--radius); }
+.event-back { width: fit-content; padding: 0 12px 0 6px; background: #0a0f12a6; backdrop-filter: blur(8px); }
+
+/* Home banner */
+.event-hero { min-height: 380px; background: #06090b; }
+.event-hero.event-sale { background: #1d3a5c; }
+.event-hero-art { position: absolute; inset: 0 0 0 auto; width: min(68%, 820px); z-index: -2; background-size: cover; background-position: center; -webkit-mask-image: linear-gradient(90deg, transparent, #000 38%); mask-image: linear-gradient(90deg, transparent, #000 38%); }
+.event-hero.home-hero::after { background: linear-gradient(90deg, #0a0c0ee0 0%, #0a0c0e99 34%, transparent 56%), linear-gradient(0deg, var(--bg) 0%, transparent 22%); }
+.event-hero .hero-body { max-width: min(460px, 46%); }
+.event-hero h1 { font-size: clamp(26px, 2.7vw, 38px); }
+.event-hero-time { padding: 0 8px; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px #000; }
+
+/* The Game Awards: copper light on dark teal */
+.theme-awards { --bg: #060c0f; --surface-1: #091317; --surface-2: #0e1c22; --surface-3: #13272e; --surface-4: #1b353e; --text-2: #abc2c8; --text-3: #7f9aa1; --accent: #f28a4d; --accent-hover: #ffa06a; --accent-ink: #1f0c02; --accent-soft: #f28a4d22; --teal: #6fd0da; }
+.theme-awards .v2-main { background: radial-gradient(900px 620px at 88% 0, #14434d99, transparent 70%), radial-gradient(800px 700px at 0 45%, #5c2a1273, transparent 70%), radial-gradient(900px 700px at 100% 100%, #14434d66, transparent 70%), var(--bg); }
+.awards-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+.awards-banner { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: space-between; gap: 24px; min-height: clamp(340px, 38vw, 520px); margin: -8px -28px 0; padding: 18px 28px 34px; overflow: hidden; }
+.awards-picture { position: absolute; inset: 0; z-index: -1; background-size: cover; background-position: center 45%; -webkit-mask-image: linear-gradient(#000 62%, transparent); mask-image: linear-gradient(#000 62%, transparent); }
+.awards-banner h1 { font-size: clamp(30px, 3.4vw, 46px); letter-spacing: -0.02em; line-height: 1.05; text-shadow: 0 2px 20px #000; }
+.awards-banner p { margin-top: 8px; color: #dbe8eb; font-size: 15px; text-shadow: 0 1px 10px #000; }
+.awards-most { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.awards-most h2 { margin-right: 10px; font-size: 16px; }
+.awards-most button { gap: 12px; min-height: 48px; padding: 0 18px 0 8px; background: #f28a4d1c; border-color: #f28a4d59; }
+.awards-most button:hover { background: #f28a4d33; }
+.awards-most b { display: grid; place-items: center; min-width: 34px; height: 34px; border-radius: var(--radius-s); color: var(--accent-ink); background: linear-gradient(160deg, #ffc08f, #e8743a); font: 700 19px/1 var(--font-display); }
+.awards-nav { position: sticky; top: 58px; z-index: 12; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 -28px; padding: 10px 28px; background: #060c0fe0; backdrop-filter: blur(14px); border-block: 1px solid #6fd0da26; }
+.awards-nav button { min-height: 34px; background: transparent; border-color: transparent; color: var(--text-2); }
+.awards-nav button:hover { color: var(--text); background: #6fd0da1a; }
+.awards-nav button.toggled { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.award-group { scroll-margin-top: 122px; }
+.award-group > h2 { margin-bottom: 18px; font-size: 27px; letter-spacing: -0.015em; }
+.award-categories { display: grid; gap: 34px; }
+.award-category > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-bottom: 12px; }
+.award-category h3 { margin: 0; color: var(--teal); font-size: 18px; }
+.award-category header p { color: var(--text-3); font-size: 13.5px; }
+.award-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 14px; }
+.award-rest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.award-rest.of-5 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.award-rest.of-5 > * { grid-column: span 2; }
+.award-rest.of-5 > :nth-child(n + 4) { grid-column: span 3; }
+.award-entry { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 0; min-width: 0; min-height: 0; padding: 0; overflow: hidden; text-align: left; white-space: normal; border: 0; border-radius: var(--radius); background: var(--surface-2); box-shadow: 0 0 0 1px #6fd0da24 inset; color: inherit; transition: transform 0.16s var(--ease), box-shadow 0.16s; }
+button.award-entry:hover { background: var(--surface-3); transform: translateY(-2px); box-shadow: 0 0 0 1px #6fd0da80 inset, 0 14px 30px #0009; }
+.award-frame { position: relative; flex: 1; min-height: 116px; overflow: hidden; background: var(--surface-3); }
+.award-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 32%; }
+.award-letters { display: grid; place-items: center; padding: 14px; text-align: center; font: 700 20px/1.2 var(--font-display); color: #d5eef2; background: radial-gradient(120% 120% at 20% 0, #1f5661, #0d2127 70%); }
+.award-copy { display: grid; gap: 2px; padding: 10px 14px 12px; }
+.award-copy strong { font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+.award-copy small { overflow: hidden; color: var(--text-3); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.award-entry.won { background: linear-gradient(180deg, #45200d, #2a1409); box-shadow: 0 0 0 2px var(--accent) inset; }
+.award-entry.won .award-frame { min-height: 210px; margin: 2px 2px 0; border-radius: 8px 8px 0 0; }
+.award-entry.won:is(button):hover { background: linear-gradient(180deg, #572a12, #35190b); box-shadow: 0 0 0 2px #ffb385 inset, 0 16px 38px #f28a4d33; }
+.award-entry.won .award-copy { padding: 12px 18px 16px; }
+.award-entry.won strong { font: 700 21px/1.2 var(--font-display); letter-spacing: -0.01em; }
+.award-entry.won small { color: #eac7b1; font-size: 13.5px; }
+.award-entry.won em { display: flex; align-items: center; gap: 7px; color: #ffb385; font-style: normal; font-size: 13px; font-weight: 700; }
+.award-entry.solo .award-letters { font-size: 24px; color: #9fe3ea; }
+.award-entry.solo.won .award-letters { font-size: 46px; color: #ffc9a6; background: radial-gradient(120% 120% at 20% 0, #a2532a, #34180a 75%); }
+.award-group.winners .award-categories { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 24px 16px; }
+.award-grid.winners { grid-template-columns: 1fr; }
+.award-group.winners .award-category header p { display: none; }
+
+/* A game Steam doesn't sell */
+.event-game { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+.event-game-top { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 36px; margin: 0 -28px; padding: 44px 28px 48px; overflow: hidden; }
+.event-game-back { position: absolute; inset: -60px; z-index: -2; filter: blur(42px) saturate(1.2); opacity: 0.45; }
+.event-game-top::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, var(--bg), transparent 60%), #0d0c0b66; }
+.event-game-art { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-l); box-shadow: 0 24px 60px #000a; }
+.event-game-copy { display: grid; gap: 16px; }
+.event-game-copy h1 { font-size: clamp(28px, 3.2vw, 42px); letter-spacing: -0.02em; line-height: 1.08; }
+.event-game-copy p:not(.hint) { font-size: 16px; line-height: 1.55; max-width: 56ch; }
+.event-game-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface-1); }
+.event-game-facts > div { padding: 14px 18px; border-right: 1px solid var(--line); }
+.event-game-facts > div:last-child { border: 0; }
+.event-game-facts dt { color: var(--text-3); font-size: 12px; }
+.event-game-facts dd { margin: 3px 0 0; font-weight: 600; }
+.event-game-awards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+.event-game-awards li { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-3); }
+.event-game-awards span { display: grid; flex: 1; min-width: 0; color: var(--text); }
+.event-game-awards strong { font-weight: 600; }
+.event-game-awards small { color: var(--text-3); }
+.event-game-awards em { font-style: normal; font-size: 13px; font-weight: 600; }
+.event-game-awards li.won { background: var(--accent-soft); color: var(--accent); }
+
+/* Steam Winter Sale: a navy winter jumper */
+.theme-sale { --bg: #0f2147; --surface-1: #0c1b3b; --surface-2: #142a59; --surface-3: #1a3369; --surface-4: #24427f; --text-2: #bccbeb; --text-3: #91a6d0; --accent: #b5dd42; --accent-hover: #c8ec62; --accent-ink: #142204; --accent-soft: #b5dd4222; }
+.theme-sale .v2-main { background: url("/events/winter-pattern.svg") center top / 420px 480px local, linear-gradient(#0f2147, #0c1a3a) local; }
+.theme-sale .v2-topbar { background: #0f2147d1; }
+.sale-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; width: 100%; max-width: 1240px; margin-inline: auto; }
+.sale-banner { position: relative; overflow: hidden; border-radius: var(--radius-l); box-shadow: 0 18px 44px #0007; }
+.sale-banner img { display: block; width: 100%; aspect-ratio: 2.7; object-fit: cover; object-position: center 56%; }
+.sale-banner .event-back { position: absolute; top: 14px; left: 14px; z-index: 1; color: #fff; background: #0f2147c9; }
+.sale-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; padding: 18px 22px; border-radius: var(--radius-l); background: #0c1b3bdb; }
+.sale-heading h1 { font-size: clamp(24px, 2.5vw, 32px); }
+.sale-heading p { margin-top: 5px; color: var(--text-2); }
+.sale-heading label { flex: none; }
+.sale-page .hint, .sale-page .source-note { padding: 8px 14px; width: fit-content; border-radius: var(--radius); background: #0c1b3bdb; }
+.deal-section > h2 { margin-bottom: 12px; font-size: 21px; text-shadow: 0 2px 8px #0c1b3b; }
+.deal-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.deal { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 0; min-width: 0; min-height: 0; padding: 0; overflow: hidden; border: 0; border-radius: 4px; background: #050a16; color: #fff; transition: transform 0.15s var(--ease), box-shadow 0.15s; }
+.deal:hover { background: #050a16; transform: translateY(-3px); box-shadow: 0 0 0 2px #cfe0ff, 0 16px 34px #0009; }
+.deal-art { position: relative; aspect-ratio: 460 / 215; overflow: hidden; background: var(--surface-3); }
+.deal-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.deal-art > b { display: grid; place-items: center; height: 100%; padding: 12px; white-space: normal; }
+.deal-art i { position: absolute; top: 0; left: 0; min-width: 28px; padding: 5px 7px; font: 700 13px/1 var(--font-display); text-align: center; color: #fff; background: #0c1b3bd9; border-bottom-right-radius: 6px; }
+.deal-price { display: flex; align-items: center; gap: 8px; min-height: 34px; padding-right: 10px; font-variant-numeric: tabular-nums; }
+.deal-price small { flex: 1; min-width: 0; overflow: hidden; padding-left: 10px; color: #8fa3cc; font-size: 12px; font-weight: 500; text-align: left; text-overflow: ellipsis; }
+.deal-price > b { align-self: stretch; display: grid; place-items: center; padding: 0 7px; color: #17260a; background: #b5dd42; font-size: 14px; }
+.deal-price s { color: #7d8db0; font-size: 12.5px; font-weight: 400; }
+.deal-price strong { font-size: 14px; font-weight: 600; }
+.deal.waiting { aspect-ratio: 460 / 250; background: linear-gradient(100deg, #142a59 40%, #24427f 50%, #142a59 60%) 0 0 / 220% 100%; animation: deal-wait 1.3s linear infinite; }
+@keyframes deal-wait { from { background-position: 120% 0; } to { background-position: -100% 0; } }
+.deal-row-wrap { position: relative; }
+.deal-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 56px) / 5); gap: 14px; overflow-x: auto; margin: -5px; padding: 5px; scroll-snap-type: x proximity; scroll-padding-inline: 5px; scrollbar-width: none; }
+.deal-row .deal { scroll-snap-align: start; }
+.deal-row .deal-price small { display: none; }
+.deal-row .deal-price { justify-content: flex-end; }
+.deal-arrow { position: absolute; top: 50%; z-index: 2; width: 40px; min-height: 64px; margin-top: -32px; padding: 0; border: 0; color: #fff; background: #0c1b3be6; }
+.deal-arrow:first-child { left: -20px; }
+.deal-arrow:last-child { right: -20px; }
+.deal-arrow:disabled { opacity: 0; pointer-events: none; }
+
+.hearth .award-entry:focus, .hearth .deal:focus { outline: none; box-shadow: 0 0 0 3px #fff, 0 16px 36px #000c; }
+.hearth .awards-banner, .hearth .awards-nav, .hearth .event-game-top { margin-inline: calc(var(--edge) * -1); padding-inline: var(--edge); }
+.hearth .event-list { max-width: none; }
+.hearth .deal-arrow { display: none; }
+:root[data-contrast="high"] .theme-awards, :root[data-contrast="high"] .theme-sale { --bg: #000; --text-2: #f0f4fa; --text-3: #d5dce8; }
+:root[data-contrast="high"] .theme-sale .v2-main, :root[data-contrast="high"] .theme-awards .v2-main { background: #000; }
+
+@media (max-width: 1080px) {
+  .deal-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .deal-row { grid-auto-columns: calc((100% - 28px) / 3); }
+  .award-grid { grid-template-columns: 1fr; }
+  .award-grid .award-entry.won .award-frame { min-height: 240px; }
+  .event-game-top { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .deal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-body { grid-template-columns: 1fr; }
+  .event-frame, .event-frame > div { clip-path: none; }
+  .event-frame { padding: 0 0 5px; }
+  .event-hero-art { width: 100%; opacity: 0.55; -webkit-mask-image: none; mask-image: none; }
+  .event-hero .hero-body { max-width: 560px; }
+  .award-rest.of-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .award-rest.of-5 > *, .award-rest.of-5 > :nth-child(n + 4) { grid-column: auto; }
+  .event-game-facts { grid-template-columns: 1fr; }
+  .awards-nav { position: static; }
+}
+@media (max-width: 640px) {
+  .awards-banner, .awards-nav, .event-game-top { margin-inline: -16px; padding-inline: 16px; }
+}

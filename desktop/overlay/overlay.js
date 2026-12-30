@@ -154,6 +154,15 @@ const loaded = (url) => new Promise((resolve) => {
   image.src = url;
 });
 
+// The name fades away and the description fades in where it was.
+async function describe(card) {
+  if (!card.describe) return;
+  const move = card.reduceMotion ? "none" : "translateY(8px)", away = card.reduceMotion ? "none" : "translateY(-8px)";
+  await run($("names"), [{ opacity: 1, transform: "none" }, { opacity: 0, transform: away }], { duration: 380, easing: "ease-in" }).finished;
+  await run($("description"), [{ opacity: 0, transform: move }, { opacity: 1, transform: "none" }], { duration: 480 }).finished;
+  await wait(card.describe);
+}
+
 async function show(card) {
   const epic = card.kind === "everflame";
   const [hasIcon, hasArt] = await Promise.all([loaded(card.icon), loaded(card.art)]);
@@ -164,6 +173,8 @@ async function show(card) {
   $("heading").textContent = card.heading;
   $("title").textContent = card.title;
   $("subtitle").textContent = card.subtitle;
+  $("description").textContent = card.description || "";
+  $("description").classList.toggle("long", (card.description || "").length > 120);
   $("percent").textContent = card.percent || "";
   $("tier").textContent = card.tierLabel;
   $("rarity").hidden = !card.percent;
@@ -174,6 +185,7 @@ async function show(card) {
   if (card.reduceMotion) {
     run(toast, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
     await wait(card.hold);
+    await describe(card);
     await run(toast, [{ opacity: 1 }, { opacity: 0 }], { duration: 200 }).finished;
     return;
   }
@@ -221,12 +233,13 @@ async function show(card) {
   const opening = epic ? 760 : 520;
   run(toast, [{ transform: shift }, { transform: "translateX(0)" }], { duration: opening });
   run(capsule, [{ clipPath: closed }, { clipPath: open }], { duration: opening });
-  [...$("copy").children, $("rarity")].forEach((element, i) =>
+  [...$("names").children, $("rarity")].forEach((element, i) =>
     run(element, [{ opacity: 0, transform: "translateX(-18px)" }, { opacity: 1, transform: "none" }], { duration: 380, delay: opening * 0.35 + i * 70 }));
   await wait(opening);
   opened = true;
   run($("sheen"), [{ transform: "translateX(-140%) skewX(-20deg)" }, { transform: "translateX(440%) skewX(-20deg)" }], { duration: epic ? 1500 : 1000, iterations: epic ? 3 : 1, easing: "ease-in-out" });
   await wait(card.hold);
+  await describe(card);
 
   // Act three: everything folds back into the emblem.
   emit = null;

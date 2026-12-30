@@ -1,60 +1,57 @@
-import {SaveProtection} from './SaveProtection';
-import {Personalization,DisplayPreferences} from './Personalization';
-import {CloudLibrary} from './CloudLibrary';
-import { Trailer } from './Trailer';
+import {DisplayPreferences} from './Personalization';
 import {AccountGate, type AccountUser} from './AccountGate';
 import {Updates} from './Updates';
 import {Feedback} from './Feedback';
 import {GameRepair} from './GameRepair';
-import {GameManagement,StorageManager} from './LibraryTools';
+import {GameManagement} from './LibraryTools';
 import {matchesSearch} from './library-search';
 import {downloadStage,downloadAdvice} from './download-health';
 import {LauncherUpdateDialog} from './LauncherUpdateDialog';
-import { SourcePicker, SourceSettings } from "./DownloadSources";
-import { InfiniteLoader } from './InfiniteLoader';
+import { SourcePicker } from "./DownloadSources";
 import { catalogCandidates } from './catalog-view';
 import {downloadOptions} from './package-matching';
 import {useArtworkTheme} from './useArtworkTheme';
 import { belongsInLibrary } from "./library-membership";
-import { ScreenshotGallery } from "./ScreenshotGallery";
+import { AllGames, ComingSoon, setStoreView, TopSellers, type StoreTools } from "./StorePages";
+import { LibraryPage, type LibraryFilters } from "./LibraryPage";
+import { GamePage } from "./GamePage";
+import { openSettingsAt, SettingsPage } from "./SettingsPage";
 import { Icon, type IconName } from "./icons";
-import { HearthLayer, HearthPreferences } from "./Hearth";
+import { HearthLayer } from "./Hearth";
 import { GuideMenu, HearthHome, PadBadge } from "./HearthHome";
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import type { Game } from "./types";
-import type { CatalogGame, V2Snapshot, V2Action, Preferences } from "./v2types";
-import { AchievementPanel, AchievementsPage, AchievementPreferences } from "./Achievements";
-import {
-  AboutGame,
-  playedSeconds,
-  deckLabel,
-} from "./SteamDetails";
+import type { CatalogGame, V2Snapshot, V2Action } from "./v2types";
+import { AchievementsPage } from "./Achievements";
+import { playedSeconds } from "./SteamDetails";
 import { quality } from "./recommendations";
 import { homeSelection } from "./home";
 import { GameCover } from "./GameCover";
 import { steamCoverSources } from "./steam-covers";
-import { UsersPage, FriendsPage, SocialPreferences } from "./SocialPages";
+import { UsersPage, FriendsPage } from "./SocialPages";
 import { ProfilePage } from "./Profile";
 import { ChatWindow } from "./Chat";
+import { AwardsPage, EventGamePage, EventHero, EventsPage, SalePage } from "./EventPages";
+import { events, isLive, liveEvents } from "./event-data";
 import { Avatar, cleanError, profileTheme, useSocial } from "./people";
 import "./ember.css";
 import "./social.css";
 const navigation = [
   ["", ["Home"]],
-  ["Library", ["Library", "Steam Library", "Achievements"]],
-  ["Discover", ["All Games", "Coming Soon", "Top Sellers"]],
+  ["Library", ["Library", "Achievements"]],
+  ["Discover", ["All Games", "Coming Soon", "Top Sellers", "Events"]],
   ["Social", ["Users", "Friends"]],
   ["Ember", ["Downloads", "Feedback", "Settings"]],
 ] as const;
 const icons: Record<string, IconName> = {
   Home: "home",
   Library: "library",
-  "Steam Library": "steam",
   Achievements: "trophy",
   "All Games": "compass",
   "Coming Soon": "calendar",
   "Top Sellers": "trending",
+  Events: "ticket",
   Users: "users",
   Friends: "friends",
   Downloads: "download",
@@ -62,9 +59,8 @@ const icons: Record<string, IconName> = {
   Settings: "settings",
 };
 /** Pages where the game search in the top bar would only get in the way. */
-const ownSearch = ["Settings", "Downloads", "Users", "Friends", "Profile"];
+const ownSearch = ["Events", "Settings", "Downloads", "Users", "Friends", "Profile"];
 const compact = (n: number) => n.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 });
-const statusFilters = [["all", "All games"], ["installed", "Installed"], ["favorite", "Favorites"], ["controller", "Controller support"], ["uninstalled", "Not installed"], ["owned", "Owned"], ["saved", "Saved"], ["playing", "Playing"], ["finished", "Finished"], ["backlog", "Backlog"], ["hidden", "Hidden"]];
 const percent = (m?: CatalogGame) =>
   m?.reviews?.total ? Math.round((m.reviews.positive / m.reviews.total) * 100) : undefined;
 const relativeDay = (ms: number) => {
@@ -75,6 +71,7 @@ const relativeDay = (ms: number) => {
   const date = new Date(ms);
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 };
+const sentence = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 const hours = (seconds: number) =>
   (seconds / 3600).toLocaleString(undefined, { maximumFractionDigits: 1 }) +
   " h";
@@ -133,14 +130,14 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     [pageIndex, setPageIndex] = useState(0),
     [hasMore, setHasMore] = useState(false),
     [sourceLabel, setSourceLabel] = useState(""),
+    [origin, setOrigin] = useState("all"),
+    [storeVisit, setStoreVisit] = useState(0),
     [clock, setClock] = useState(Date.now()),
     [rating, setRating] = useState(0),
-    [reviewCount, setReviewCount] = useState(0),
     [year, setYear] = useState("all"),
-    [rankLimit, setRankLimit] = useState(20),
-    [showFilters, setShowFilters] = useState(false),
     [guide, setGuide] = useState(false),
-    [starting, setStarting] = useState<string>();
+    [starting, setStarting] = useState<string>(),
+    [eventId, setEventId] = useState("");
   const mainRef = useRef<HTMLElement>(null);
   const social = useSocial(), [profileId, setProfileId] = useState(user.id), [profileFrom, setProfileFrom] = useState(""), [profileAccent, setProfileAccent] = useState("");
   const [chats, setChats] = useState<number[]>([]), [activeChat, setActiveChat] = useState(0), [chatShown, setChatShown] = useState(false);
@@ -153,8 +150,15 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   }), [openChat]);
   const me = social.data?.me || { id: user.id, name: user.displayName || user.username, role: user.role, avatar: 0, accent: "" };
   const socialCount = (social.data?.incoming.length || 0) + (social.data?.friends.reduce((sum, f) => sum + f.unread, 0) || 0);
-  // Every page and game opens at the top, not at the previous page's scroll position.
-  useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [page, detail, profileId]);
+  // Every page and game opens at the top. Closing a game returns to the same place in the list it came from.
+  const listScroll = useRef(0);
+  const [seen, setSeen] = useState<CatalogGame>();
+  useEffect(() => {
+    const top = detail ? 0 : listScroll.current, main = mainRef.current;
+    main?.scrollTo({ top });
+    // Long lists may need a moment before they are tall enough again.
+    if (top && main && main.scrollTop < top - 2) { const again = requestAnimationFrame(() => main.scrollTo({ top })); return () => cancelAnimationFrame(again); }
+  }, [page, detail, profileId, eventId]);
   const latestSnapshot = useRef<V2Snapshot | undefined>(undefined);
   const refreshTask = useRef<Promise<void> | undefined>(undefined);
   const refresh = useCallback(() => {
@@ -261,14 +265,15 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
           if (current) setError(String(e));
         })
         .finally(() => setPending((n) => n - 1));
-    } else if (page === "Top Sellers") void call("rankings", { offset: 0 });
+    } else if (page === "Top Sellers") void call("rankings", { offset: 100 });
     return () => {
       current = false;
     };
-  }, [page, query, page==='Coming Soon'?snap?.state.charts?.coming?.updated:undefined]);
+  }, [page, query, page==='Coming Soon'?snap?.state.charts?.coming?.updated:undefined, snap?.state.sources.map(s=>`${s.id}:${s.enabled?1:0}:${s.packages.length}`).join('|')]);
   const navigate = (next: string) => {
     if(next==='Updates')setUpdatesVisit(n=>n+1);
     if(next==="Profile"){setProfileId(user.id);setProfileFrom("");}
+    listScroll.current=0;setEventId("");setStoreView();setStoreVisit(n=>n+1);
     setPage(next);
     setDetail(undefined);
     setSearch("");
@@ -277,9 +282,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     setGenre("all");
     setPlatform("all");
     setRating(0);
-    setReviewCount(0);
     setYear("all");
-    setShowFilters(false);
+    setOrigin("all");
     setError("");
   };
   const openProfile = (id: number) => {
@@ -294,7 +298,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     return () => { clearTimeout(timer); window.removeEventListener("blur", clear); };
   }, [starting]);
   const hearthBack = useRef(() => {});
-  hearthBack.current = () => { if (detail) setDetail(undefined); else if (page !== "Home") navigate(page === "Profile" && profileFrom ? profileFrom : "Home"); };
+  hearthBack.current = () => { if (detail) setDetail(undefined); else if (page === "Events" && eventId) navigate("Events"); else if (page !== "Home") navigate(page === "Profile" && profileFrom ? profileFrom : "Home"); };
   useEffect(() => {
     if (!snap?.hearth) { setGuide(false); return; }
     const back = () => hearthBack.current(), menu = (event: Event) => { event.preventDefault(); setGuide(true); };
@@ -302,16 +306,16 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     window.addEventListener("hearth-menu", menu);
     return () => { window.removeEventListener("hearth-back", back); window.removeEventListener("hearth-menu", menu); };
   }, [snap?.hearth]);
-  const filteredDiscovery=filter!=='all'||genre!=='all'||platform!=='all'||rating>0||reviewCount>0||year!=='all';
-  const home=useMemo(()=>{if(!snap)return;const hidden=new Set(snap.games.filter(g=>g.hidden).flatMap(g=>[g.steamId,g.catalogId].filter(Boolean)));const catalog=Object.fromEntries(Object.entries(snap.state.catalog).filter(([id,game])=>!hidden.has(id)&&!hidden.has(game.steamAppId||game.appId)));return homeSelection(snap.games.filter(g=>!g.hidden),catalog,snap.state.preferences,snap.state.visits,snap.running)},[snap]);
+  const home=useMemo(()=>{if(!snap)return;const hidden=new Set(snap.games.filter(g=>g.hidden).flatMap(g=>[g.steamId,g.catalogId].filter(Boolean)));const catalog=Object.fromEntries(Object.entries(snap.state.catalog).filter(([id,game])=>!hidden.has(id)&&!hidden.has(game.steamAppId||game.appId)));return homeSelection(snap.games.filter(g=>!g.hidden),catalog,snap.state.preferences,snap.state.visits,snap.running,liveEvents(Date.now()))},[snap]);
   const gamesByCatalog=useMemo(()=>{
     const index=new Map<string,Game>();
     for(const game of snap?.games||[])for(const id of [game.steamId,game.catalogId])if(id)index.set(id,game);
     return index;
   },[snap]);
-  const discoveryGames=useMemo(()=>snap?catalogCandidates(results,snap.state.catalog,page==='Coming Soon'?'coming':'all',filteredDiscovery).filter(m=>quality(m,snap.state.preferences)):[],[results,snap,page,filteredDiscovery]);
+  const discoveryGames=useMemo(()=>snap?catalogCandidates(results,snap.state.catalog,page==='Coming Soon'?'coming':'all',false):[],[results,snap,page]);
   const genres=useMemo(()=>[...new Set(Object.values(snap?.state.catalog||{}).flatMap(g=>g.genres))].sort(),[snap]);
-  const detailMeta=meta||(detailCatalogId?snap?.state.catalog[detailCatalogId]:undefined);
+  // What the list already knew shows at once; the full page follows.
+  const detailMeta=meta||(detailCatalogId?snap?.state.catalog[detailCatalogId]||(seen?.appId===detailCatalogId?seen:undefined):undefined);
   // Offer Download only when an enabled feed actually has a package for this game.
   const detailDownloads=useMemo(()=>detail?downloadOptions(snap?.state.sources||[],detailMeta?.origin?undefined:detailMeta?.steamAppId||detailMeta?.appId||detailGame?.steamId,detailMeta?.title||detailGame?.name||'',snap?.platform||'').length:0,[detail,snap?.state.sources,snap?.platform,detailMeta?.origin,detailMeta?.steamAppId,detailMeta?.appId,detailMeta?.title,detailGame?.steamId,detailGame?.name]);
   const loadMore=async()=>{
@@ -335,7 +339,6 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
   const { state, games } = snap,
     hearth = snap.hearth === true,
     installed = games.filter((g) => g.installed),
-    steamOwned = games.filter((g) => g.store === "steam" && g.owned),
     local = games.filter((g) => g.store === "local"),
     game = games.find((g) => g.id === detail || (Boolean(detail) && Boolean(g.catalogId) && g.catalogId===detail?.replace(/^steam-/,'')) || (Boolean(detail) && g.store==='local' && Boolean(g.steamId) && g.steamId===detail?.replace(/^steam-/,''))),
     selectedMeta = detailMeta;
@@ -357,55 +360,27 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       : g?.saved && !g.owned
         ? "Saved"
         : "Not installed";
+  const visitEvent = (id: string) => { navigate("Events"); setEventId(id); };
+  const event = page === "Events" ? events.find((e) => e.id === eventId && isLive(e, clock)) : undefined;
+  const openEventGame = (id: string) => open(gamesByCatalog.get(id)?.id || (id.startsWith("event-") ? id : "steam-" + id));
   const open = (id: string) => {
+    if (!detail) listScroll.current = mainRef.current?.scrollTop || 0;
     setDetail(id);
     setError("");
   };
-  const { recommendations, recent, recentPick, heroGame, heroMeta, discover } =
+  const { recommendations, recent, recentPick, heroGame, heroMeta, discover, heroEvent } =
     home!;
   const heroId =
     heroGame?.id || (heroMeta ? "steam-" + heroMeta.appId : undefined);
   const theme = artworkTheme;
   const running = (g?: Game) => Boolean(g && snap!.running.includes(g.id));
-  function actionButtons(g: Game | undefined, m: CatalogGame | undefined) {
-    const id = g?.steamId || g?.catalogId || m?.steamAppId || m?.appId;
-    // A local game has no id; never match it to downloads that have no Steam id either.
-    const job = id ? [...state.downloads].reverse().find(j => j.package.steamAppId === id && j.status !== "canceled") : undefined;
-    const canDownload = !g?.installed && Boolean(id) && !(m?.comingSoon || m?.isFree || m?.price === "Free") && detailDownloads > 0;
-    const steamInstall = g?.store === "steam" && g.steamId && g.owned && !g.installed && !m?.comingSoon;
-    return <>
-      <div className="actions hero-actions">
-        {g?.installed ? (
-          <button className="primary play-button" disabled={!native(m, g) || running(g)} onClick={() => void call("launch", { id: g.id })}>
-            {!running(g) && <Icon name="play" />}{running(g) ? "Running" : "Play"}
-          </button>
-        ) : canDownload ? (
-          <button className="primary play-button" onClick={() => setSources(true)}><Icon name="download" />Download</button>
-        ) : steamInstall ? (
-          <button className="primary play-button" disabled={!native(m, g)} onClick={() => void call("installSteam", { id: g!.steamId })}><Icon name="steam" />Install in Steam</button>
-        ) : null}
-        {canDownload && steamInstall && <button disabled={!native(m, g)} onClick={() => void call("installSteam", { id: g!.steamId })}><Icon name="steam" size={16} />Install in Steam</button>}
-        {job?.status === "completed" && !g?.installed && <button onClick={() => void call("detectInstall", { id: job.id })}>Find installed game</button>}
-        {g?.installed && (g.managed || state.downloads.some(j => j.installedGameId === g.id)) && <button disabled={running(g)} onClick={() => void call("uninstall", { id: g.id })}>Uninstall</button>}
-        {id && (!m?.productType || m.productType === "game") && (
-          <button className={g?.saved ? "toggled" : ""} aria-pressed={Boolean(g?.saved)} onClick={() => void call("saveGame", { id })}>
-            <Icon name={g?.saved ? "heartFilled" : "heart"} />{g?.saved ? "Saved" : "Save to library"}
-          </button>
-        )}
-        {id && (!m?.origin || m?.purchaseUrl) && <button onClick={() => void call("store", { id })}>{m?.origin ? "Store page" : "View on Steam"}<Icon name="external" size={15} /></button>}
-      </div>
-      {!native(m, g) && <p className="hint">{canDownload ? "Packages are available from your feeds, but this game isn't verified to run natively here." : "Not available on this platform. Ember only runs native games."}</p>}
-      {job && <button className="game-download-progress" onClick={() => navigate("Downloads")} aria-label="View game download">
-        <span>{downloadStage(job).label}{job.status !== "completed" && job.total > 0 ? " · " + Math.min(100, job.downloaded / job.total * 100).toFixed(1) + "%" : ""}</span>
-        <progress max={job.total || 1} value={job.total ? job.downloaded : undefined} />
-      </button>}
-    </>;
-  }
   function cardMeta(g: Game | undefined, m: CatalogGame | undefined) {
     if (g && playedSeconds(g) > 0) return hours(playedSeconds(g)) + " played";
     if (m?.comingSoon) return m.releaseDate ? m.releaseDate + " (estimate)" : "Release date not announced";
     const score = percent(m);
-    const parts = [score !== undefined ? score + "% positive" + (m!.reviews!.total >= 1000 ? " · " + compact(m!.reviews!.total) + " reviews" : "") : "", !g ? m?.price || "" : ""].filter(Boolean);
+    // On a store cover the price needs the room.
+    if (!g && m?.price && score !== undefined) return score + "% positive";
+    const parts = [score !== undefined ? score + "% positive" + (m!.reviews!.total >= 1000 ? " · " + compact(m!.reviews!.total) + " reviews" : "") : ""].filter(Boolean);
     return parts.join(" · ") || (g ? (g.installed ? "Not played yet" : status(g)) : "No reviews yet");
   }
   function card(g: Game | undefined, m: CatalogGame | undefined, rank?: number) {
@@ -414,17 +389,18 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     const badge = g ? (g.installed ? "Installed" : g.saved && !g.owned ? "Saved" : "") : m?.comingSoon && page !== "Coming Soon" ? "Coming soon" : "";
     const lastPlayed = g ? last(g) : 0;
     return (
-      <article className="v2-card" key={id} data-nav-id={id} onContextMenu={e => { e.preventDefault(); setContext({ game: g, meta: m, id, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 260)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 380)) }); }}>
-        <button className="card-open" onClick={() => open(id)}>
+      <article className="v2-card" key={id} data-nav-id={id} onContextMenu={e => menuFor(e, g, m, id)}>
+        <button className="card-open" onClick={() => { if (!g && m) setSeen(m); open(id); }}>
           <div className="card-image">
             <GameCover key={id + ":" + (m?.updated || "")} appId={g?.steamId || m?.steamAppId || m?.appId} sources={[g?.customArtwork, m?.portrait, ...steamCoverSources(g?.steamId || m?.steamAppId || m?.appId, g?.artwork), m?.cover]} title={g?.name || m?.title || "Game"} />
             {rank && <b className="rank">{rank}</b>}
             {hearth && <PadBadge meta={m} />}
             {badge && <span className={"card-status " + badge.toLowerCase().replace(/ /g, "-")}>{badge}</span>}
+            {!g && m?.percent ? <span className="card-cut">-{m.percent}%</span> : null}
           </div>
           <span className="card-text">
             <strong>{g?.favorite && <Icon name="star" size={13} className="favorite-marker" />}{g?.name || m?.title}</strong>
-            <small>{cardMeta(g, m)}</small>
+            <small>{cardMeta(g, m)}{!g && m?.price && !m.comingSoon && <b className="card-price">{m.percent ? <s>{m.was}</s> : null}{m.price}</b>}</small>
             {view === "list" && <small className="card-extra">{[m?.developers[0], m?.genres.slice(0, 3).join(", "), lastPlayed ? "Last played " + relativeDay(lastPlayed) : ""].filter(Boolean).join(" · ")}</small>}
           </span>
         </button>
@@ -441,7 +417,8 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       </article>
     );
   }
-  const filterMeta = (m?: CatalogGame, g?: Game) => {
+  const statusFilter = filter;
+  const filterMeta = (m?: CatalogGame, g?: Game, filter = statusFilter) => {
     if (query && !matchesSearch(query, g?.name, m?.title)) return false;
     if (genre !== "all" && !m?.genres.includes(genre)) return false;
     if (filter === "hidden" ? !g?.hidden : g?.hidden) return false;
@@ -451,7 +428,6 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
     if (collection !== "all" && !g?.collections?.includes(collection)) return false;
     if (platform !== "all" && !m?.platforms.includes(platform as any)) return false;
     if (rating && (!m?.reviews?.total || (m.reviews.positive / m.reviews.total) * 100 < rating)) return false;
-    if (reviewCount && (m?.reviews?.total || 0) < reviewCount) return false;
     if (year !== "all" && (!m?.releaseTimestamp || new Date(m.releaseTimestamp).getFullYear() !== Number(year))) return false;
     if ((filter === "installed" && !g?.installed) || (filter === "owned" && !g?.owned) || (filter === "saved" && !g?.saved) || (filter === "uninstalled" && g?.installed)) return false;
     return true;
@@ -462,112 +438,55 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
       : sort === "popularity"
         ? (b?.reviews?.total || 0) - (a?.reviews?.total || 0)
         : sort === "release"
-          ? (a?.releaseTimestamp || Infinity) - (b?.releaseTimestamp || Infinity)
+          ? (b?.releaseTimestamp || 0) - (a?.releaseTimestamp || 0)
           : (a?.title || "").localeCompare(b?.title || "");
-  const libraryPage = page === "Library" || page === "Steam Library";
-  const libraryGames = games
-    .filter(belongsInLibrary)
-    .filter((g) => (page !== "Steam Library" || (g.store === "steam" && g.owned)) && filterMeta(g.steamId ? state.catalog[g.steamId] : undefined, g))
+  const metaOf = (g: Game) => (g.steamId && state.catalog[g.steamId]) || (g.catalogId ? state.catalog[g.catalogId] : undefined);
+  const libraryAll = games.filter(belongsInLibrary);
+  const fromOrigin = libraryAll.filter((g) => origin === "all" || (g.store === "steam") === (origin === "steam"));
+  const libraryGames = fromOrigin
+    .filter((g) => filterMeta(metaOf(g), g))
     .sort((a, b) =>
       sort === "played" ? playedSeconds(b) - playedSeconds(a)
         : sort === "recent" ? last(b) - last(a)
           : sort === "added" ? Date.parse(b.added) - Date.parse(a.added)
-            : ["quality", "popularity", "release"].includes(sort) ? compareMeta(state.catalog[a.steamId!], state.catalog[b.steamId!])
+            : ["quality", "popularity", "release"].includes(sort) ? compareMeta(metaOf(a), metaOf(b))
               : a.name.localeCompare(b.name));
   const collections = [...new Set(games.flatMap(g => g.collections || []))].sort();
-  const extraFilters = [genre !== "all", platform !== "all", rating > 0, reviewCount > 0, year !== "all"].filter(Boolean).length;
-  const clearFilters = () => { setGenre("all"); setPlatform("all"); setRating(0); setReviewCount(0); setYear("all"); };
-  const anyFilter = filter !== "all" || collection !== "all" || extraFilters > 0;
-  const clearAll = () => { setFilter("all"); setCollection("all"); clearFilters(); };
-  const toolbar = (
-    <div className="toolbar">
-      <div className="toolbar-row">
-        {hearth ? (
-          <div className="hearth-tabs filters" role="tablist" aria-label="Library status" data-nav-tabs="">
-            {statusFilters.map(([value, label]) => <button key={value} role="tab" aria-selected={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
-          </div>
-        ) : (
-          <select aria-label="Library status" value={filter} onChange={(e) => setFilter(e.target.value)}>
-            {statusFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        )}
-        {libraryPage && collections.length > 0 && (
-          <select className="collection-filter" aria-label="Collection" value={collection} onChange={e => setCollection(e.target.value)}>
-            <option value="all">All collections</option>
-            {collections.map(name => <option key={name}>{name}</option>)}
-          </select>
-        )}
-        <select aria-label="Sort" disabled={page === "Top Sellers"} title={page === "Top Sellers" ? "Top Sellers keeps Steam's order" : "Sort games"} value={sort} onChange={(e) => setSort(e.target.value)}>
-          <option value="name">Sort: Name</option>
-          {libraryPage && <>
-            <option value="played">Sort: Most played</option>
-            <option value="recent">Sort: Recently played</option>
-            <option value="added">Sort: Recently added</option>
-          </>}
-          <option value="quality">Sort: Review score</option>
-          <option value="popularity">Sort: Number of reviews</option>
-          <option value="release">Sort: Release date</option>
-        </select>
-        <button className={"ghost" + (showFilters || extraFilters ? " active" : "")} aria-expanded={showFilters} aria-controls="more-filters" onClick={() => setShowFilters(!showFilters)}>
-          <Icon name="sliders" size={16} />Filters{extraFilters > 0 && <em className="count">{extraFilters}</em>}
-        </button>
-        <span className="toolbar-spacer" />
-        <div className="segmented" role="group" aria-label="Layout">
-          <button aria-pressed={view === "grid"} aria-label="Grid view" title="Grid view" onClick={() => setView("grid")}><Icon name="grid" size={16} /></button>
-          <button aria-pressed={view === "list"} aria-label="List view" title="List view" onClick={() => setView("list")}><Icon name="list" size={16} /></button>
-        </div>
-      </div>
-      {(
-        <div className="toolbar-row toolbar-more" id="more-filters" hidden={!showFilters}>
-          <select aria-label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
-            <option value="all">Any genre</option>
-            {genres.map((x) => <option key={x}>{x}</option>)}
-          </select>
-          <select aria-label="Platform" value={platform} onChange={(e) => setPlatform(e.target.value)}>
-            <option value="all">Any platform</option>
-            <option value="windows">Windows</option>
-            <option value="mac">macOS native</option>
-          </select>
-          <select aria-label="Minimum rating" value={rating} onChange={(e) => setRating(Number(e.target.value))}>
-            <option value={0}>Any review score</option>
-            <option value={70}>70% positive or more</option>
-            <option value={90}>90% positive or more</option>
-          </select>
-          <select aria-label="Minimum reviews" value={reviewCount} onChange={(e) => setReviewCount(Number(e.target.value))}>
-            <option value={0}>Any number of reviews</option>
-            <option value={100}>100+ reviews</option>
-            <option value={1000}>1,000+ reviews</option>
-          </select>
-          <select aria-label="Release year" value={year} onChange={(e) => setYear(e.target.value)}>
-            <option value="all">Any release year</option>
-            {[...new Set(Object.values(state.catalog).filter((m) => m.releaseTimestamp).map((m) => new Date(m.releaseTimestamp!).getFullYear()))]
-              .sort((a, b) => b - a).map((y) => <option key={y}>{y}</option>)}
-          </select>
-          {extraFilters > 0 && <button className="link" onClick={clearFilters}>Clear filters</button>}
-        </div>
-      )}
-    </div>
-  );
+  const changeLibrary = (c: Partial<LibraryFilters>) => {
+    if (c.source !== undefined) setOrigin(c.source);
+    if (c.filter !== undefined) setFilter(c.filter);
+    if (c.collection !== undefined) setCollection(c.collection);
+    if (c.genre !== undefined) setGenre(c.genre);
+    if (c.platform !== undefined) setPlatform(c.platform);
+    if (c.rating !== undefined) setRating(c.rating);
+    if (c.year !== undefined) setYear(c.year);
+    if (c.sort !== undefined) setSort(c.sort);
+    if (c.view !== undefined) setView(c.view);
+  };
+  const openSettings = (tab: Parameters<typeof openSettingsAt>[0]) => { openSettingsAt(tab); navigate("Settings"); };
+  const showGenre = (tag: { id: number; name: string }) => { navigate("All Games"); setStoreView({ list: "popular", tag: tag.id, name: tag.name }); };
+  const menuFor = (e: React.MouseEvent, g: Game | undefined, m: CatalogGame | undefined, id: string) => { e.preventDefault(); setContext({ game: g, meta: m, id, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 260)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 380)) }); };
+  const mine = (m: CatalogGame) => gamesByCatalog.get(m.steamAppId || m.appId);
+  const store: StoreTools = {
+    mine, recommended: recommendations,
+    open: (m) => { const id = m.steamAppId || m.appId; setSeen({ ...m, appId: id }); open(mine(m)?.id || "steam-" + id); },
+    menu: (e, m) => menuFor(e, mine(m), m, mine(m)?.id || "steam-" + (m.steamAppId || m.appId)),
+    card: (m) => card(mine(m), m),
+    save: (m) => void call("saveGame", { id: m.steamAppId || m.appId }),
+    show: (m) => quality(m, state.preferences) && !mine(m)?.hidden,
+  };
   const activeDownloads = state.downloads.filter((d) => !["completed", "canceled"].includes(d.status)).length;
   const recentSidebar = games.filter(g => g.installed && last(g) > 0).sort((a, b) => last(b) - last(a)).slice(0, 4);
   const totalPlayed = games.reduce((sum, g) => sum + playedSeconds(g), 0);
   const heroArt = heroGame?.hero || heroMeta?.banner || heroMeta?.cover;
-  const detailArt = game?.hero || selectedMeta?.banner || selectedMeta?.cover;
   // Any Steam game lists its achievements, whether or not it is owned or installed.
   const achievementApp = detail ? [game?.steamId, selectedMeta?.steamAppId, selectedMeta?.appId, detailCatalogId].find((id) => id && /^\d+$/.test(id)) : undefined;
-  const facts: [string, React.ReactNode][] = detail ? [
-    ["Playtime", game ? playLabel(game) : "—"],
-    ["Last played", !game ? "—" : last(game) ? relativeDay(last(game)) : playedSeconds(game) > 0 || (game.store === "steam" && game.steam?.playtimeMinutes === undefined) ? "Unknown" : "Never"],
-    ["Reviews", selectedMeta?.reviews?.total ? <><span>{percent(selectedMeta)}% positive</span><small>{selectedMeta.reviews.summary} · {selectedMeta.reviews.total.toLocaleString()} on {selectedMeta.reviewsSource || "Steam"}</small></> : selectedMeta?.reviews?.total === 0 ? "No reviews yet" : "Unavailable"],
-    ["Controller", selectedMeta?.controller ? { full: "Full support", partial: "Partial support", none: "Not listed" }[selectedMeta.controller] : "Unknown"],
-    ["Steam Deck", game ? deckLabel(game) : "Unknown"],
-    ["Released", selectedMeta?.releaseDate || "Unknown"],
-    ["Developer", selectedMeta?.developers.join(", ") || "Unknown"],
-    ["Publisher", selectedMeta?.publishers.join(", ") || "Unknown"],
-    ["Platforms", selectedMeta?.platforms.map(p => p === "mac" ? "macOS" : "Windows").join(", ") || (game?.store === "local" ? "This computer" : "Unknown")],
-  ] : [];
+  const packageId = game?.steamId || game?.catalogId || selectedMeta?.steamAppId || selectedMeta?.appId;
+  // A local game has no id; never match it to downloads that have no Steam id either.
+  const detailJob = detail && packageId ? [...state.downloads].reverse().find((j) => j.package.steamAppId === packageId && j.status !== "canceled") : undefined;
+  const canDownload = Boolean(detail && packageId) && !game?.installed && !(selectedMeta?.comingSoon || selectedMeta?.isFree || selectedMeta?.price === "Free") && detailDownloads > 0;
   return (
-    <div className={"v2-app " + (hearth ? "hearth" : collapsed ? "compact" : "")} style={{ "--theme": theme, ...(page === "Profile" && !detail ? profileTheme(profileAccent) : {}) } as React.CSSProperties}>
+    <div className={"v2-app " + (hearth ? "hearth" : collapsed ? "compact" : "") + (event && !detail ? " theme-" + event.page : "")} style={{ "--theme": theme, ...(page === "Profile" && !detail ? profileTheme(profileAccent) : {}) } as React.CSSProperties}>
       {!hearth && <aside className="v2-sidebar">
         <div className="sidebar-head">
           <button className="brand" onClick={() => navigate("Home")} aria-label="Ember home">
@@ -658,58 +577,35 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             <button className="icon-button" aria-label="Dismiss" title="Dismiss" onClick={() => setError("")}><Icon name="x" size={16} /></button>
           </div>
         )}
-        <div className={"v2-page" + (detail ? " is-detail" : "")} key={detail || (page === "Profile" ? "profile-" + profileId : page)} data-page={detail || (page === "Profile" ? "profile-" + profileId : page)}>
-          {detail ? (
-            <>
-              <section className={"detail-hero" + (detailArt ? "" : " no-art")}>
-                {detailArt && <div className="hero-art" style={{ backgroundImage: `url("${detailArt}"), url("${selectedMeta?.cover || selectedMeta?.portrait || ""}")` }} />}
-                <div className="hero-body">
-                  {game?.logo ? <><img className="game-logo" src={game.logo} alt="" /><h1 className="sr-only">{game.name}</h1></> : <h1>{game?.name || selectedMeta?.title || "Loading game…"}</h1>}
-                  <p className="hero-meta">{[game ? status(game) : selectedMeta?.comingSoon ? "Coming soon" : selectedMeta?.price, selectedMeta?.developers[0], selectedMeta?.releaseDate].filter(Boolean).join(" · ")}</p>
-                  {actionButtons(game, selectedMeta)}
-                </div>
-              </section>
-              <div className="detail-layout">
-                <div className="detail-main">
-                  {selectedMeta ? (
-                    <section className="v2-about">
-                      <h2>About</h2>
-                      <p>{selectedMeta.description}</p>
-                      <small className="muted">From the Steam store page · updated {new Date(selectedMeta.updated).toLocaleDateString()}</small>
-                    </section>
-                  ) : game ? <AboutGame game={game} /> : null}
-                  {selectedMeta?.screenshots.length ? <ScreenshotGallery key={detail} images={selectedMeta.screenshots} /> : null}
-                  {selectedMeta?.trailers?.length ? <section><h2>Trailer</h2><Trailer poster={selectedMeta.banner} src={selectedMeta.trailers[0]} /></section> : null}
-                  {achievementApp && <AchievementPanel key={achievementApp} appId={achievementApp} revision={snap.achievementsRevision} />}
-                </div>
-                <aside className="detail-side">
-                  <dl className="facts">
-                    {facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-                  </dl>
-                  {selectedMeta?.genres.length ? <div className="tags">{selectedMeta.genres.map((g) => <button key={g} onClick={() => { navigate("All Games"); setGenre(g); setShowFilters(true); }}>{g}</button>)}</div> : null}
-                  {game && (
-                    <div className="side-actions management">
-                      <button onClick={() => setRepair({ id: game.id, name: game.name })}><Icon name="wrench" size={16} />Fix this game</button>
-                      <button onClick={() => setManaging(game.id)}><Icon name="sliders" size={16} />Manage game</button>
-                      {game.installed && <button onClick={() => void call("reveal", { id: game.id })}><Icon name="folder" size={16} />Open folder</button>}
-                      <button onClick={() => setEdit({ ...game })}><Icon name="pencil" size={16} />Edit details</button>
-                      {game.installed && game.store === "steam" && <button onClick={() => void call("uninstall", { id: game.id })}><Icon name="steam" size={16} />Uninstall in Steam</button>}
-                      <button className="danger" onClick={() => void call("removeGame", { id: game.id }).then(() => setDetail(undefined))}><Icon name="trash" size={16} />Remove from library</button>
-                    </div>
-                  )}
-                </aside>
-              </div>
-            </>
-          ) : page === "Users" ? <UsersPage state={social} onProfile={openProfile} onChat={openChat} />
+        <div className={"v2-page" + (detail ? " is-detail" : "")} key={detail || (page === "Profile" ? "profile-" + profileId : page + (event?.id || ""))} data-page={detail || (page === "Profile" ? "profile-" + profileId : page)}>
+          {detail?.startsWith("event-") ? <EventGamePage id={detail} onError={setError} /> : detail ? (
+            <GamePage id={detail} appId={achievementApp} game={game} meta={selectedMeta} loading={pending > 0 || (!meta && Boolean(detailCatalogId))} tools={store} revision={snap.achievementsRevision} friends={social.data?.friends || []}
+              running={running(game)} playable={native(selectedMeta, game)} canDownload={canDownload} hasDownload={canDownload} uninstallable={Boolean(game?.installed && (game.store === "steam" || game.managed || state.downloads.some((j) => j.installedGameId === game.id)))}
+              played={game ? playLabel(game) : ""} lastPlayed={!game ? "" : last(game) ? sentence(relativeDay(last(game))) : playedSeconds(game) > 0 || (game.store === "steam" && game.steam?.playtimeMinutes === undefined) ? "Unknown" : "Never"}
+              findInstall={detailJob?.status === "completed" && !game?.installed ? () => void call("detectInstall", { id: detailJob.id }) : undefined}
+              progress={detailJob && <button className="game-download-progress" onClick={() => navigate("Downloads")} aria-label="View game download">
+                <span>{downloadStage(detailJob).label}{detailJob.status !== "completed" && detailJob.total > 0 ? " · " + Math.min(100, detailJob.downloaded / detailJob.total * 100).toFixed(1) + "%" : ""}</span>
+                <progress max={detailJob.total || 1} value={detailJob.total ? detailJob.downloaded : undefined} />
+              </button>}
+              act={(action) => {
+                if (action === "installSteam") return void call(action, { id: game!.steamId });
+                if (action === "store" || action === "saveGame") return void call(action, { id: packageId });
+                if (action === "favorite") return void call("organizeGame", { id: game!.id, favorite: !game!.favorite });
+                void call(action, { id: game!.id }).then(() => { if (action === "removeGame") setDetail(undefined); });
+              }}
+              onDownload={() => setSources(true)} onRepair={() => setRepair({ id: game!.id, name: game!.name })} onManage={() => setManaging(game!.id)} onEdit={() => setEdit({ ...game! })} onGenre={showGenre} onFriend={openProfile} />
+          ) : page === "Events" ? (event?.page === "awards" ? <AwardsPage event={event} onBack={() => navigate("Events")} onOpen={openEventGame} />
+            : event ? <SalePage event={event} now={clock} onBack={() => navigate("Events")} onOpen={openEventGame} /> : <EventsPage now={clock} onVisit={visitEvent} />)
+          : page === "Users" ? <UsersPage state={social} onProfile={openProfile} onChat={openChat} />
           : page === "Friends" ? <FriendsPage state={social} onProfile={openProfile} onChat={openChat} onUsers={() => navigate("Users")} />
           : page === "Profile" ? <ProfilePage id={profileId} self={profileId === user.id} state={social} ready={snap.socialReady === true} from={profileFrom} onBack={() => navigate(profileFrom)} onTheme={setProfileAccent} onChat={openChat}
               onReady={async () => { await window.ember2.call("socialSettings", { ready: true }); await refresh(); }} onGame={(g) => { if (g.appId) open(gamesByCatalog.get(g.appId)?.id || "steam-" + g.appId); }} />
           : page === "Feedback" ? <Feedback admin={user.role === "admin"} /> : page === "Updates" ? <Updates admin={user.role === "admin"} onRead={readAnnouncements} refreshSignal={updatesVisit} /> : page === "Home" && hearth ? (
             <HearthHome games={games.filter(belongsInLibrary)} catalog={state.catalog} revision={snap.achievementsRevision} recommendations={recommendations} coming={state.charts?.coming?.games.map((m) => state.catalog[m.steamAppId || m.appId] || state.catalog[m.appId] || m) || []}
-              card={card} describe={(g) => [running(g) ? "Running now" : status(g), playedSeconds(g) > 0 ? hours(playedSeconds(g)) + " played" : "", last(g) ? "last played " + relativeDay(last(g)) : ""].filter(Boolean).join(" · ")} onOpen={open} onPage={navigate} />
+              card={card} describe={(g) => [running(g) ? "Running now" : status(g), playedSeconds(g) > 0 ? hours(playedSeconds(g)) + " played" : "", last(g) ? "last played " + relativeDay(last(g)) : ""].filter(Boolean).join(" · ")} onOpen={open} onPage={navigate} now={clock} onEvent={visitEvent} />
           ) : page === "Home" ? (
             <>
-              <section className={"home-hero" + (heroArt ? "" : " no-art")}>
+              {heroEvent ? <EventHero event={heroEvent} now={clock} onVisit={visitEvent} /> : <section className={"home-hero" + (heroArt ? "" : " no-art")}>
                 {heroArt && <div className="hero-art" style={{ backgroundImage: `url("${heroArt}"), url("${heroMeta?.cover || heroMeta?.portrait || ""}")` }} />}
                 <div className="hero-body">
                   <p className="kicker">{discover ? "Something new for you" : recentPick ? "Continue playing" : heroGame ? "From your library" : "Welcome to Ember"}</p>
@@ -733,7 +629,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                     {!heroId && <button onClick={() => void call("addGame")}><Icon name="plus" size={16} />Add a game</button>}
                   </div>
                 </div>
-              </section>
+              </section>}
               <dl className="home-stats">
                 {([
                   ["Games", games.length],
@@ -774,91 +670,17 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             </>
           ) : page === "Achievements" ? (
             <AchievementsPage revision={snap.achievementsRevision} query={query} onOpenGame={(id) => open(games.find((g) => g.steamId === id)?.id || "steam-" + id)} />
-          ) : libraryPage ? (
-            <>
-              <div className="page-heading">
-                <div>
-                  <h1>{page}</h1>
-                  <p className="muted">
-                    {page === "Steam Library"
-                      ? `${steamOwned.length} owned on Steam · ${steamOwned.filter(g => g.installed).length} installed`
-                      : `${games.filter(belongsInLibrary).length} games · ${installed.length} installed`}
-                  </p>
-                </div>
-                <div className="actions">
-                  {hearth && <button onClick={() => void call("addGame")}><Icon name="plus" size={16} />Add game</button>}
-                  <button onClick={() => void call("importSteam")}><Icon name="folder" size={16} />Import Steam</button>
-                  <button disabled={snap.busy} onClick={() => void call("syncSteam")}><Icon name="refresh" size={16} />Refresh Steam</button>
-                </div>
-              </div>
-              {page === "Steam Library" && !state.ownership.steamId && (
-                <div className="notice">
-                  <span>Connect your SteamID64 and Web API key to see every game you own, including ones that aren't installed.</span>
-                  <button onClick={() => navigate("Settings")}>Connect Steam</button>
-                </div>
-              )}
-              {toolbar}
-              <div className={"game-collection " + view}>
-                {libraryGames.map((g) => card(g, g.steamId ? state.catalog[g.steamId] : undefined))}
-              </div>
-              {!libraryGames.length && (
-                <div className="empty">
-                  <p>{query || anyFilter ? "No games match these filters." : "Nothing here yet. Import your Steam games or add one from this computer."}</p>
-                  {anyFilter && <button onClick={clearAll}>Show all games</button>}
-                </div>
-              )}
-            </>
-          ) : page === "All Games" || page === "Coming Soon" || page === "Top Sellers" ? (
-            <>
-              <div className="page-heading">
-                <div>
-                  <h1>{page}</h1>
-                  <p className="muted">
-                    {page === "Coming Soon"
-                      ? "The most wishlisted upcoming games on Steam. Updated hourly."
-                      : page === "Top Sellers"
-                        ? `Steam's top sellers${state.rankings.region ? " in " + state.rankings.region : ""}. Updated hourly · ${state.rankings.updated ? "last updated " + new Date(state.rankings.updated).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "not refreshed yet"}.`
-                        : "Search the Steam store. Your review thresholds from Settings apply here."}
-                  </p>
-                </div>
-                {(page === "Top Sellers" || page === "Coming Soon") && (
-                  <button disabled={pending > 0} onClick={() => void call("rankings", { refresh: true, offset: 0 })}><Icon name="refresh" size={16} />Refresh list</button>
-                )}
-              </div>
-              {page === "Coming Soon" && state.charts?.coming?.error && <p className="hint">Showing the last saved list. {state.charts.coming.error}</p>}
-              {toolbar}
-              {page === "Top Sellers" ? (
-                <>
-                  {state.rankings.error && <p className="hint">Showing the last saved list. {state.rankings.error}</p>}
-                  <div className={"game-collection " + view}>
-                    {state.rankings.ids.slice(0, rankLimit).map((id) => {
-                      const m = state.catalog[id], g = games.find((g) => g.steamId === (m?.steamAppId || id));
-                      return m && quality(m, state.preferences) && filterMeta(m, g) ? card(g, m, state.rankings.positions?.[id]) : null;
-                    })}
-                  </div>
-                  <InfiniteLoader hasMore={rankLimit < state.rankings.ids.length} loading={pending > 0} onLoad={async () => { await call("rankings", { offset: rankLimit }); setRankLimit(n => n + 20); }} />
-                  <p className="source-note">{state.rankings.source} · {state.rankings.ids.length} of 100 entries returned</p>
-                </>
-              ) : (
-                <>
-                  <div className={"game-collection " + view}>
-                    {discoveryGames
-                      .filter((m) => filterMeta(m, gamesByCatalog.get(m.steamAppId || m.appId)))
-                      .sort((a, b) =>
-                        page === "Coming Soon" && sort === "name" ? (a.chartRank || 0) - (b.chartRank || 0)
-                          : ["name", "quality", "popularity", "release"].includes(sort) ? compareMeta(a, b)
-                            : sort === "played" ? playedSeconds(games.find((g) => g.steamId === b.appId) || ({ store: "steam" } as Game)) - playedSeconds(games.find((g) => g.steamId === a.appId) || ({ store: "steam" } as Game))
-                              : 0)
-                      .map((m) => card(gamesByCatalog.get(m.steamAppId || m.appId), m))}
-                  </div>
-                  {!discoveryGames.some(m => filterMeta(m, gamesByCatalog.get(m.steamAppId || m.appId))) && !pending && (
-                    <div className="empty"><p>No games match. Try a different search{anyFilter ? " or clear your filters" : ""}.</p>{anyFilter && <button onClick={clearAll}>Clear filters</button>}</div>
-                  )}
-                  {filteredDiscovery ? hasMore && <button className="load-more" disabled={pending > 0} onClick={() => void loadMore().catch(() => {})}>{pending > 0 ? "Loading more games…" : "Load more games"}</button> : <InfiniteLoader hasMore={hasMore} loading={pending > 0} onLoad={loadMore} />}
-                  {sourceLabel && <p className="source-note">{sourceLabel}</p>}
-                </>
-              )}
-            </>
+          ) : page === "Library" ? (
+            <LibraryPage all={libraryAll} shown={libraryGames} recent={recent.filter((g) => !g.hidden)} value={{ source: origin, filter, collection, genre, platform, rating, year, sort, view }} onChange={changeLibrary}
+              count={(id) => fromOrigin.filter((g) => filterMeta(metaOf(g), g, id)).length} collections={collections} genres={genres} years={[...new Set(libraryAll.flatMap((g) => { const at = metaOf(g)?.releaseTimestamp; return at ? [new Date(at).getFullYear()] : []; }))].sort((a, b) => b - a)}
+              card={(g) => card(g, metaOf(g))} catalog={state.catalog} running={running} describe={(g) => [playedSeconds(g) > 0 ? hours(playedSeconds(g)) + " played" : "", last(g) ? (playedSeconds(g) > 0 ? "last played " : "Last played ") + relativeDay(last(g)) : ""].filter(Boolean).join(" · ") || "Ready to play"}
+              hearth={hearth} busy={snap.busy} query={query} steamConnected={Boolean(state.ownership.steamId)} onOpen={open} onPlay={(g) => void call("launch", { id: g.id })} onAdd={() => void call("addGame")} onImport={() => void call("importSteam")} onRefresh={() => void call("syncSteam")} onConnect={() => openSettings("steam")} />
+          ) : page === "All Games" ? (
+            <AllGames key={"store-" + storeVisit} tools={store} query={query} onSearchEnd={() => { setSearch(""); setQuery(""); }} feed={{ games: discoveryGames, hasMore, loading: pending > 0, more: loadMore, label: sourceLabel }} />
+          ) : page === "Coming Soon" ? (
+            <ComingSoon entries={state.charts?.coming?.games || results} tools={store} query={query} busy={pending > 0} refresh={() => void call("rankings", { refresh: true, offset: 100 })} note={state.charts?.coming?.error && "Showing the last saved list. " + state.charts.coming.error} />
+          ) : page === "Top Sellers" ? (
+            <TopSellers entries={state.rankings.ids.flatMap((id) => { const m = state.catalog[id]; return m ? [{ ...m, chartRank: state.rankings.positions?.[id] }] : []; })} tools={store} query={query} busy={pending > 0} region={state.rankings.region} refresh={() => void call("rankings", { refresh: true, offset: 100 })} note={state.rankings.error && "Showing the last saved list. " + state.rankings.error} />
           ) : page === "Downloads" ? (
             <>
               <div className="page-heading">
@@ -882,7 +704,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                   <Icon name="download" size={28} />
                   <h2>No downloads yet</h2>
                   <p>Add a package feed in Settings to download games you're allowed to install. Steam games download in Steam.</p>
-                  <button onClick={() => navigate("Settings")}>Open download sources</button>
+                  <button onClick={() => openSettings("downloads")}>Open download sources</button>
                 </div>
               )}
               <div className="download-list">
@@ -914,20 +736,22 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
                         {(j.retryAt || j.lastProgress) && <small className="muted">{j.retryAt ? `Next retry at ${new Date(j.retryAt).toLocaleTimeString()} · attempt ${j.attempts} of 3` : ""}{j.retryAt && j.lastProgress ? " · " : ""}{j.lastProgress ? "Last data received " + new Date(j.lastProgress).toLocaleString() : ""}</small>}
                         <div className="actions">
                           {j.installedGameId && <><button className="primary" onClick={() => void call("launch", { id: j.installedGameId })}><Icon name="play" size={14} />Play</button><button onClick={() => setRepair({ id: j.installedGameId!, name: j.package.title })}>Fix this game</button></>}
-                          {j.status === "completed" && !j.installedGameId && <button className="primary" onClick={() => void call("installPackage", { id: j.id })}>Install verified package</button>}
+                          {j.status === "completed" && !j.installedGameId && j.package.transport && <button className="primary" onClick={() => void call("openDownload", { id: j.id })}>Open downloaded files</button>}
+                          {j.status === "completed" && !j.installedGameId && !j.package.transport && <button className="primary" onClick={() => void call("installPackage", { id: j.id })}>Install verified package</button>}
                           {j.status === "completed" && !j.installedGameId && <button onClick={() => void call("detectInstall", { id: j.id })}>Locate installed game</button>}
                           {["queued", "connecting", "downloading", "verifying"].includes(j.status) && <button onClick={() => void call("downloadControl", { id: j.id, action: "pause" })}>Pause</button>}
                           {["paused", "failed", "canceled"].includes(j.status) && <button onClick={() => void call("downloadControl", { id: j.id, action: "resume" })}>{j.status === "paused" ? "Resume" : "Retry"}</button>}
                           {j.status === "queued" && <button onClick={() => void call("downloadControl", { id: j.id, action: "top" })}>Move to top</button>}
-                          {j.status === "failed" && <button onClick={() => navigate("Settings")}>Check download sources</button>}
+                          {j.status === "failed" && <button onClick={() => openSettings("downloads")}>Check download sources</button>}
                           {!["completed", "canceled", "installing", "extracting"].includes(j.status) && <button className="danger" onClick={() => void call("downloadControl", { id: j.id, action: "cancel" })}>Cancel</button>}
                           {["completed", "failed", "canceled"].includes(j.status) && <button onClick={() => void call("downloadControl", { id: j.id, action: "remove" })}>Remove download</button>}
                         </div>
                         <details>
                           <summary>Package details</summary>
                           <dl className="facts compact">
-                            <div><dt>License</dt><dd>{j.package.authorization.license}</dd></div>
-                            <div><dt>Distribution</dt><dd>{j.package.authorization.distribution}</dd></div>
+                            <div><dt>Source status</dt><dd>{j.package.transport ? "Community listing · not verified by Ember" : "Publisher feed · SHA-256 verified before installation"}</dd></div>
+                            {!j.package.transport && <><div><dt>License</dt><dd>{j.package.authorization.license}</dd></div>
+                            <div><dt>Distribution</dt><dd>{j.package.authorization.distribution}</dd></div></>}
                             <div><dt>Saved to</dt><dd>{j.destination}</dd></div>
                             {j.package.sha256 && <div><dt>SHA-256</dt><dd><code>{j.package.sha256}</code></dd></div>}
                             <div><dt>Added</dt><dd>{new Date(j.created).toLocaleString()}</dd></div>
@@ -942,7 +766,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
               </div>
             </>
           ) : page === "Settings" ? (
-            <Settings snap={snap} call={call} admin={user.role === "admin"} />
+            <SettingsPage snap={snap} call={call} hearth={hearth} />
           ) : null}
         </div>
         <footer className="v2-footer" hidden={hearth}>
@@ -957,7 +781,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
         onGo={(next) => { setGuide(false); navigate(next); mainRef.current?.scrollTo({ top: 0 }); window.dispatchEvent(new CustomEvent("hearth-restart", { detail: next })); }} onAdd={() => { setGuide(false); void call("addGame"); }} onLogout={() => { setGuide(false); logout(); }} onPower={() => { setGuide(false); window.dispatchEvent(new CustomEvent("hearth-power")); }} onClose={() => setGuide(false)} />}
       {starting && (() => { const g = games.find((entry) => entry.id === starting); return g && <div className="hearth-starting" role="status">
         <span style={{ backgroundImage: g.hero ? `url("${g.hero}")` : undefined }} />{g.logo ? <img src={g.logo} alt={g.name} /> : <h1>{g.name}</h1>}<p><span className="spinner" />Starting…</p></div>; })()}
-      {sources && <SourcePicker onReport={() => { setSources(false); navigate("Feedback"); }} sources={state.sources} appId={selectedMeta?.origin ? undefined : game?.steamId || selectedMeta?.steamAppId || selectedMeta?.appId} title={selectedMeta?.title || game?.name || "Game"} platform={snap.platform} onClose={() => setSources(false)} onManage={() => { setSources(false); navigate("Settings"); }} onRefresh={async () => { await call("syncSources"); }} onChoose={async (s, p) => {
+      {sources && <SourcePicker onReport={() => { setSources(false); navigate("Feedback"); }} sources={state.sources} appId={selectedMeta?.origin ? undefined : game?.steamId || selectedMeta?.steamAppId || selectedMeta?.appId} title={selectedMeta?.title || game?.name || "Game"} platform={snap.platform} onClose={() => setSources(false)} onManage={() => { setSources(false); openSettings("downloads"); }} onRefresh={async () => { await call("syncSources"); }} onChoose={async (s, p) => {
         const id = await call("download", { sourceId: s.id, packageId: p.id, appId: game?.steamId || selectedMeta?.steamAppId || selectedMeta?.appId });
         if (id) setSources(false);
       }} />}
@@ -973,7 +797,7 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
             <button role="menuitem" onClick={() => { void call("reveal", { id: context.game!.id }); setContext(undefined); }}>Open folder</button>
             <button role="menuitem" onClick={() => { void call("uninstall", { id: context.game!.id }); setContext(undefined); }}>Uninstall…</button>
           </>}
-        </> : <button role="menuitem" onClick={() => { void call("saveGame", { id: context.meta!.appId, saved: true }); setContext(undefined); }}>Save to library</button>}
+        </> : <button role="menuitem" onClick={() => { void call("saveGame", { id: context.meta!.steamAppId || context.meta!.appId, saved: true }); setContext(undefined); }}>Save to library</button>}
       </div></div>}
       {managing && games.find(g => g.id === managing) && <GameManagement key={managing} game={games.find(g => g.id === managing)!} onClose={() => setManaging(undefined)} />}
       {repair && <GameRepair id={repair.id} name={repair.name} onClose={() => setRepair(undefined)} />}
@@ -991,80 +815,6 @@ function App({user,logout}:{user:AccountUser;logout:()=>void}) {
           </form>
         </div>
       )}
-    </div>
-  );
-}
-function Settings({ snap, call, admin }: { admin: boolean; snap: V2Snapshot; call: (action: V2Action, p?: any) => Promise<any> }) {
-  const [prefs, setPrefs] = useState<Preferences>(snap.state.preferences),
-    [steamId, setSteamId] = useState(snap.state.ownership.steamId || ""),
-    [key, setKey] = useState("");
-  return (
-    <div className="settings-page">
-      <div className="page-heading">
-        <div>
-          <h1>Settings</h1>
-          <p className="muted">Steam connection, downloads, backups and how Ember looks.</p>
-        </div>
-      </div>
-      <section className="settings-panel">
-        <h2>Steam account</h2>
-        <p>Ember checks which games you own through Steam's official Web API. Your key is encrypted with this computer's credential storage. Ember never asks for your Steam password.</p>
-        <form onSubmit={(e) => { e.preventDefault(); void call("connectSteam", { steamId, key }).then(() => setKey("")); }}>
-          <div className="settings-grid">
-            <label>SteamID64<input value={steamId} onChange={(e) => setSteamId(e.target.value)} placeholder="17-digit SteamID64" inputMode="numeric" required /></label>
-            <label>Steam Web API key<input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} required /></label>
-          </div>
-          <div className="actions">
-            <button className="primary">Verify and connect</button>
-            {snap.state.ownership.steamId && <button type="button" onClick={() => void call("disconnectSteam")}>Disconnect</button>}
-          </div>
-        </form>
-        <p className="muted">
-          {snap.state.ownership.updated
-            ? `Connected · verified ${new Date(snap.state.ownership.updated).toLocaleString()} · ${snap.state.ownership.ids.length} games owned`
-            : "Not connected."}
-        </p>
-        {snap.state.ownership.error && <p className="alert">{snap.state.ownership.error}</p>}
-      </section>
-      <form className="settings-panel" onSubmit={(e) => { e.preventDefault(); void call("preferences", prefs); }}>
-        <h2>Discovery and downloads</h2>
-        <div className="settings-grid">
-          <label>Store region<small className="muted">Two-letter country code, e.g. US</small>
-            <input maxLength={2} value={prefs.region} onChange={(e) => setPrefs({ ...prefs, region: e.target.value.toUpperCase() })} />
-          </label>
-          <label>Concurrent downloads<small className="muted">How many packages download at once</small>
-            <select value={prefs.concurrency} onChange={(e) => setPrefs({ ...prefs, concurrency: Number(e.target.value) })}>
-              {[1, 2, 3, 4].map((n) => <option key={n}>{n}</option>)}
-            </select>
-          </label>
-          <label>Minimum positive reviews (%)<small className="muted">Hide games reviewed worse than this</small>
-            <input type="number" min={0} max={100} value={prefs.minimumPositive} onChange={(e) => setPrefs({ ...prefs, minimumPositive: Number(e.target.value) })} />
-          </label>
-          <label>Apply that limit after this many reviews<small className="muted">Games with fewer reviews always show</small>
-            <input type="number" min={0} max={1000000} value={prefs.minimumReviews} onChange={(e) => setPrefs({ ...prefs, minimumReviews: Number(e.target.value) })} />
-          </label>
-        </div>
-        <label>Catalog index (optional)<small className="muted">An HTTPS index you're permitted to use. Leave empty to search the Steam store.</small>
-          <input placeholder="https://" value={prefs.catalogUrl} onChange={(e) => setPrefs({ ...prefs, catalogUrl: e.target.value })} />
-        </label>
-        <p className="muted">Games with only a few reviews stay visible, and so do adult titles and games without a content rating. The review filters above still apply.</p>
-        <label className="check"><input type="checkbox" checked={prefs.resumeDownloads !== false} onChange={e => setPrefs({ ...prefs, resumeDownloads: e.target.checked })} /> Resume interrupted downloads after login. Downloads you paused stay paused.</label>
-        <div className="actions"><button className="primary">Save preferences</button></div>
-      </form>
-      <SourceSettings sources={snap.state.sources} call={call} />
-      <HearthPreferences /><AchievementPreferences /><SocialPreferences /><SaveProtection games={snap.games} /><Personalization /><CloudLibrary /><StorageManager />
-      {snap.launcherUpdate && <section className="settings-panel">
-        <h2>Launcher updates</h2>
-        <p>Installed version {snap.launcherUpdate.currentVersion}. {snap.launcherUpdate.supported ? "Ember checks for new releases at startup and every 15 minutes." : snap.launcherUpdate.reason}</p>
-        {snap.launcherUpdate.error && <p className="alert" role="alert">{snap.launcherUpdate.error}</p>}
-        <div className="actions"><button disabled={!snap.launcherUpdate.supported || ["checking", "downloading", "downloaded", "installing"].includes(snap.launcherUpdate.phase)} onClick={() => void call("checkLauncherUpdate")}>{snap.launcherUpdate.phase === "checking" ? "Checking…" : "Check for updates"}</button></div>
-      </section>}
-      <section className="settings-panel">
-        <h2>Platform and data</h2>
-        <p>{snap.platform === "darwin" ? "Ember runs native macOS apps only. Intel apps may need Rosetta. Windows-only games are blocked." : "Ember runs native Windows games. Steam still handles installing and signing in to Steam games."}</p>
-        <dl className="facts compact"><div><dt>Data folder</dt><dd><code>{snap.dataPath}</code></dd></div></dl>
-        <small className="muted">Steam Deck ratings describe Deck compatibility, not Mac compatibility or performance.</small>
-      </section>
     </div>
   );
 }

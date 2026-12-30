@@ -38,6 +38,15 @@ export interface TrackerOptions {
   now?: () => number;
 }
 
+/** Steam-linked games installed from any source still use Steam's achievement IDs. */
+export function achievementGames(games: { steamId?: string; name: string }[]) {
+  return games.flatMap((game) =>
+    game.steamId && /^\d{1,12}$/.test(game.steamId)
+      ? [{ appId: game.steamId, name: game.name }]
+      : [],
+  );
+}
+
 /** Validates Steam's public achievement list (no API key needed). */
 export function parsePublicAchievements(raw: any, appId: string): AchievementItem[] {
   const response = raw?.response;

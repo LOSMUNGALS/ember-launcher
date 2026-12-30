@@ -89,17 +89,3 @@ export function FriendsPage({ state, onProfile, onChat, onUsers }: Shared & { on
     </>
   );
 }
-export function SocialPreferences() {
-  const [value, setValue] = useState<SocialSettings>(), [error, setError] = useState("");
-  useEffect(() => { void window.ember2.call("socialSettings", {}).then(setValue).catch((e) => setError(cleanError(e))); }, []);
-  const change = (next: Partial<SocialSettings>) => { setError(""); void window.ember2.call("socialSettings", next).then(setValue).catch((e) => setError(cleanError(e))); };
-  const check = (key: "shareGame" | "notifyMessages" | "inviteTips", label: string) => <label className="check"><input type="checkbox" disabled={!value} checked={value?.[key] ?? true} onChange={(e) => change({ [key]: e.target.checked })} /> {label}</label>;
-  return (
-    <section className="settings-panel"><h2>Friends and invites</h2>
-      <p>While a Steam game runs, a shortcut opens a list of online friends to invite. Connect your Steam account above so invites can lead straight into your lobby. Games in exclusive fullscreen may hide the list.</p>
-      {check("shareGame", "Show friends what I'm playing")}{check("notifyMessages", "Notify me about messages and requests when Ember isn't in front")}{check("inviteTips", "Remind me of the shortcut when I enter a lobby")}
-      <label className="popup-position">Invite shortcut<select disabled={!value} value={value?.inviteKey ?? inviteKeys[0]} onChange={(e) => change({ inviteKey: e.target.value })}>{inviteKeys.map((key) => <option key={key}>{key}</option>)}</select></label>
-      {error && <p role="alert">{error}</p>}
-    </section>
-  );
-}

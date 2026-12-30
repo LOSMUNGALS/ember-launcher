@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {AchievementTracker,parsePublicAchievements} from '../desktop/achievements';
+import {AchievementTracker,achievementGames,parsePublicAchievements} from '../desktop/achievements';
 import {parseBinaryKv,parseSchema,parseUnlocks,achievementIcon} from '../desktop/steam-stats';
 import {difficulty,percentText,type AchievementEvent} from '../src/achievement-types';
 import {binaryKv,writeSchema,writeStats} from './steam-stats-fixture';
@@ -17,6 +17,15 @@ async function setup(lists:Record<string,any[]>={},options:{account?:()=>string;
  return {root,events,requests,create,tracker:create()};
 }
 const label=(events:AchievementEvent[])=>events.map(e=>e.kind==='everflame'?'EVERFLAME':e.item.id);
+
+test('achievement registration includes Steam-linked games installed from non-Steam sources',()=>{
+ assert.deepEqual(achievementGames([
+  {steamId:'10',name:'Steam install'},
+  {steamId:'20',name:'Downloaded repack'},
+  {name:'Unlinked local game'},
+  {steamId:'../invalid',name:'Invalid identity'},
+ ]),[{appId:'10',name:'Steam install'},{appId:'20',name:'Downloaded repack'}]);
+});
 
 test('binary Steam stats decode achievement names, secrets and the 32nd bit; damaged files are rejected',()=>{
  const bytes=binaryKv({'10':{gamename:'Fixture',stats:{'4':{bits:{'31':{name:'LAST',bit:31,display:{name:{english:'Last'},desc:'Plain',hidden:'1',icon:'../evil.jpg'}}}}}}});

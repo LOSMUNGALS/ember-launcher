@@ -2,7 +2,6 @@ import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
 import { renameWithRetry } from "./atomic-rename";
 import path from "node:path";
 import type { V2State } from "../src/v2types";
-import { purgeLegacyState } from "./legacy-cleanup";
 export const initialState = (): V2State => ({
   preferences: {
     region: "US",
@@ -57,7 +56,9 @@ export class StateStore {
         )
           throw Error("Invalid download record");
       this.data = { ...initialState(), ...value };
-      this.migrated = purgeLegacyState(this.data);
+      // Keep earlier source catalogs and download records. The caller can restore
+      // them from the pre-2.0 backup if a previous 2.0 start already removed them.
+      this.migrated = false;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT")
         throw Error("State could not be loaded; file preserved: " + this.file);

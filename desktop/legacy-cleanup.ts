@@ -1,34 +1,32 @@
 import { constants } from "node:fs";
 import { copyFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import type { Game } from "../src/types";
 import type { V2State } from "../src/v2types";
 
-// Ember 1.1 and earlier bundled third-party community catalogs and downloaded
-// their entries by torrent or through file-host windows. Those catalogs and
-// transports no longer exist. These helpers remove what older versions left in
-// a user's data so nothing points at the old listings. Files the user already
-// downloaded stay on disk, and installed games stay in the library.
-
-const legacySource = (source: any) =>
-  String(source?.id || "").startsWith("default-") ||
-  source?.bundledRevision !== undefined ||
-  (Array.isArray(source?.packages) && source.packages.some((p: any) => p?.transport));
-
-export function purgeLegacyState(data: V2State): boolean {
-  const before = JSON.stringify([data.sources.length, data.downloads.length, Object.keys(data.catalog).length, (data as any).defaultSourcesVersion, (data.preferences as any).torrentNatTraversal]);
-  data.sources = data.sources.filter((s) => !legacySource(s));
-  data.downloads = data.downloads.flatMap((j: any) => {
-    if (!j?.package?.transport && j.status !== "external") return [j];
-    // An installed game still needs its record, because that is how Uninstall finds the folder.
-    if (!j?.installedGameId) return [];
-    const { transport: _transport, ...pkg } = j.package;
-    return [{ ...j, status: "completed", total: Math.max(1, j.total), package: { ...pkg, authorization: pkg.authorization || { license: "Not recorded", distribution: "Installed with an earlier Ember version" } } }];
-  });
-  for (const id of Object.keys(data.catalog)) if (id.startsWith("feed-")) delete data.catalog[id];
-  delete (data as any).defaultSourcesVersion;
-  delete (data.preferences as any).torrentNatTraversal;
-  const after = JSON.stringify([data.sources.length, data.downloads.length, Object.keys(data.catalog).length, (data as any).defaultSourcesVersion, (data.preferences as any).torrentNatTraversal]);
-  return before !== after;
+/** Restore only source and download records from the untouched backup made by the first 2.0 launch. */
+export async function restoreLegacyDownloads(data: V2State, backupFile: string): Promise<boolean> {
+  let old: any;
+  try { old = JSON.parse(await readFile(backupFile, "utf8")); } catch { return false; }
+  if (!Array.isArray(old?.sources) || !Array.isArray(old?.downloads)) return false;
+  let changed = false;
+  const sourceKeys = new Set(data.sources.map(s => `${s.name.trim().toLowerCase()}\n${String(s.url).trim().toLowerCase()}`));
+  for (const source of old.sources) {
+    if (!source || typeof source.name !== "string" || typeof source.url !== "string" || !Array.isArray(source.packages)) continue;
+    const key = `${source.name.trim().toLowerCase()}\n${source.url.trim().toLowerCase()}`;
+    if (sourceKeys.has(key)) continue;
+    data.sources.push(source); sourceKeys.add(key); changed = true;
+  }
+  const downloadIds = new Set(data.downloads.map(j => j.id));
+  for (const job of old.downloads) {
+    if (!job || typeof job.id !== "string" || !job.package || downloadIds.has(job.id)) continue;
+    if (!job.package.transport && job.status !== "external") continue;
+    data.downloads.push(job); downloadIds.add(job.id); changed = true;
+  }
+  if (typeof old.preferences?.torrentNatTraversal === "boolean" && data.preferences.torrentNatTraversal === undefined) {
+    data.preferences.torrentNatTraversal = old.preferences.torrentNatTraversal; changed = true;
+  }
+  return changed;
 }
 
 const hasHistory = (g: Game) =>

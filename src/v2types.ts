@@ -30,6 +30,13 @@ export interface CatalogGame {
   releaseTimestamp?: number;
   reviews?: { positive: number; total: number; summary: string };
   price?: string;
+  /** The usual price and how much is off, while the game is on sale. */
+  was?: string;
+  percent?: number;
+  /** Wide store picture, larger than `cover`. */
+  capsule?: string;
+  /** People playing on Steam right now. */
+  players?: number;
   /** Missing on entries cached before Ember read it. */
   controller?: "full" | "partial" | "none";
   content: "allowed" | "explicit" | "uncertain";
@@ -37,6 +44,7 @@ export interface CatalogGame {
 }
 export interface Preferences {
   uiZoom?:number;notifyDownloads?:boolean;notifyErrors?:boolean;announcementBadge?:boolean;reduceMotion?:boolean;highContrast?:boolean;
+  torrentNatTraversal?: boolean;
   resumeDownloads?: boolean;
   hearthOnStart?: boolean;
   /** Accounts that have chosen who can see their games. Nothing is shared for any other. */
@@ -57,6 +65,7 @@ export interface Preferences {
 }
 export interface PackageSource {
   bundledRevision?:number;
+  legacyCommunity?: boolean;
   lastAttempt?: string;
   lastSuccess?: string;
   localSnapshot?: boolean;
@@ -73,6 +82,9 @@ export interface PackageSource {
   packages: GamePackage[];
 }
 export interface GamePackage {
+  transport?: "torrent" | "host";
+  sizeLabel?: string;
+  uploadDate?: string;
   id: string;
   gameId: string;
   steamAppId?: string;
@@ -89,6 +101,7 @@ export interface GamePackage {
   authorization: { license: string; distribution: string; url: string };
 }
 export type DownloadStatus =
+  | "external"
   | "queued"
   | "connecting"
   | "downloading"
@@ -99,12 +112,20 @@ export type DownloadStatus =
   | "completed"
   | "failed"
   | "canceled";
+/** Everything before `reach` is on disk, except the `gaps` ([start, end) byte ranges). */
+export interface DownloadSegments { reach: number; gaps: [number, number][] }
 export interface DownloadJob {
+  sendingPeers?: number;
+  chokedPeers?: number;
+  trackerCount?: number;
   installationState?: 'downloaded'|'extracting'|'installing'|'ready'|'needs-attention';
   installationError?: string;
   resumeOnStartup?: boolean;
   retryAt?: string;
   lastProgress?: string;
+  peers?: number;
+  discovery?: string;
+  outputPath?: string;
   id: string;
   package: GamePackage;
   sourceId: string;
@@ -122,10 +143,13 @@ export interface DownloadJob {
   attempts: number;
   priority: number;
   etag?: string;
+  /** Set while a file downloaded over several connections still has gaps. */
+  segments?: DownloadSegments;
   verified: boolean;
   installedGameId?: string;
 }
 export interface V2State {
+  defaultSourcesVersion?: number;
   recentSearches?:string[];
   charts?: Partial<Record<'coming'|'top', {games:CatalogGame[];source:string;updated:string;nextRefresh:number;region:string;error?:string}>>;
   preferences: Preferences;
@@ -179,7 +203,7 @@ export type V2Action =
   | "catalog"
   | "achievements" | "achievementOverview" | "achievementSettings" | "achievementTest"
   | "gameNews" | "hearthMode" | "hearthPower" | "hearthFiles" | "hearthImage"
-  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames" | "steamArt"
+  | "social" | "socialSettings" | "saveChatFile" | "currentGame" | "joinInvite" | "openInvites" | "shareGames" | "steamArt" | "salePicks" | "eventLink" | "storefront" | "steamHint" | "steamKeyPage"
   | "detail"
   | "detectInstall"
   | "rankings"

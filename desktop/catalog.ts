@@ -4,6 +4,8 @@ import {reviewSummary,reviewUrl} from './reviews';
 
 import {matchSteamTitle} from './title-match';
 import {steamPortrait} from './store-assets';
+import {searchSteamApi,steamApiDetail} from './steam-api';
+import {matchesSearch} from '../src/library-search';
 import { jsonHttps, requestHttps } from "./http";
 import { plainText } from "./steam-dashboard";
 import type { CatalogGame, Preferences } from "../src/v2types";
@@ -102,6 +104,7 @@ export function parseCatalog(id: string, raw: any, reviews: any): CatalogGame {
       : undefined,
     controller: d.controller_support === "full" || d.categories?.some?.((c: any) => c?.id === 28) ? "full" : d.categories?.some?.((c: any) => c?.id === 18) ? "partial" : "none",
     price: d.is_free ? "Free" : d.price_overview?.final_formatted,
+    ...(!d.is_free && d.price_overview?.discount_percent > 0 && d.price_overview.initial_formatted ? { percent: Number(d.price_overview.discount_percent), was: String(d.price_overview.initial_formatted).slice(0, 40) } : {}),
     content,
     updated: new Date().toISOString(),
   };
@@ -192,13 +195,18 @@ export class CatalogService {
       const [raw, reviews, assets] = await Promise.all([
         this.readJson(
           `https://store.steampowered.com/api/appdetails?appids=${id}&cc=${region}&l=english`,
-        ),
+        ).catch(async (refused) => {
+          // The store website turned Ember away; Valve's API has the same page.
+          const game = await steamApiDetail((address) => this.readJson(address), region, id).catch(() => undefined);
+          if (!game) throw refused;
+          return { fromApi: game };
+        }),
         this.readJson(
           reviewUrl(id),
         ).catch(() => null),
         this.readJson('https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json='+encodeURIComponent(JSON.stringify({ids:[{appid:Number(id)}],context:{language:'english',country_code:region},data_request:{include_assets:true}}))).catch(()=>null),
       ]);
-      const game = parseCatalog(id, raw, reviews);
+      const game: CatalogGame = raw?.fromApi ? { ...raw.fromApi, reviews: reviewSummary(reviews) || raw.fromApi.reviews } : parseCatalog(id, raw, reviews);
       game.reviewsChecked=new Date().toISOString();game.reviewsSource=game.reviews?'Steam':old?.reviewsSource;game.reviewsUpdated=game.reviews?game.reviewsChecked:old?.reviewsUpdated;game.reviews??=old?.reviews;
       game.portrait=steamPortrait(id,assets);game.artworkVersion=1;game.discoveryList=old?.discoveryList;
       this.store.data.catalog[id] = game;
@@ -235,6 +243,22 @@ export class CatalogService {
       const chart=this.charts.current('coming');
       await this.store.save();return {games:games.filter(g=>g.comingSoon),page,hasMore:(page+1)*24<rows.length,source:chart.source+' · '+new Date(chart.updated).toLocaleString()+(chart.error?' · cached list':''),total:rows.length};
     }
+    // Steam pads its lists with games that don't match. Those stay hidden, so once
+    // a page holds nothing related there is no point in loading the next one.
+    const related = (list: CatalogGame[]) => !term.trim() || list.some((game) => matchesSearch(term, game.title));
+    // Valve's API gives a whole page of results at once. The store website below
+    // stays as the backup for when it doesn't answer.
+    if (kind === "all" && !preferences.catalogUrl) {
+      const found = await searchSteamApi((address) => this.readJson(address), preferences.region, term, page).catch(() => undefined);
+      if (found && (found.games.length || found.total === 0)) {
+        const games = found.games.map((game) => {
+          const old = this.store.data.catalog[game.appId];
+          return (this.store.data.catalog[game.appId] = { ...old, ...game, description: game.description || old?.description || "", trailers: game.trailers?.length ? game.trailers : old?.trailers, genres: game.genres.length ? game.genres : old?.genres || [] });
+        });
+        await this.store.save();
+        return { games: games.filter((game) => quality(game, preferences)), total: found.total, page, hasMore: related(games) && (found.total === undefined ? games.length >= 24 : (page + 1) * 24 < found.total), source: "Steam store" };
+      }
+    }
     // Optional permitted index accepts the same paging request and returns App IDs,
     // never scripts or download URLs. Full metadata is still verified with Valve.
     const url = preferences.catalogUrl
@@ -247,6 +271,10 @@ export class CatalogService {
       infinite: "1",
       cc: preferences.region,
       l: "english",
+      // Steam's results endpoint has historically inferred JSON from
+      // `infinite=1`, but explicitly requesting it avoids an HTML response
+      // when store behavior or edge routing changes.
+      json: "1",
       category1: "998",
       filter:
         kind === "coming" ? "popularwishlist" : kind === "top" ? "topsellers" : "",
@@ -255,14 +283,47 @@ export class CatalogService {
     };
     for (const [key, value] of Object.entries(query))
       url.searchParams.set(key, value);
-    const response = await this.readJson(url.href);
-    const ids = preferences.catalogUrl
-      ? response.appIds
-      : [
-          ...String(response.results_html || "").matchAll(
-            /data-ds-appid="(\d+)"/g,
-          ),
-        ].map((m) => m[1]);
+    let response: any;
+    let ids: unknown;
+    let source = preferences.catalogUrl ? "Configured catalog index" : "Steam public store search";
+    try {
+      response = await this.readJson(url.href);
+      ids = preferences.catalogUrl
+        ? response.appIds
+        : [
+            ...String(response.results_html || "").matchAll(
+              /data-ds-appid="(\d+)"/g,
+            ),
+          ].map((m) => m[1]);
+    } catch (error) {
+      // Steam sometimes blocks its JSON search endpoint with an access page.
+      // Fall back to the regular public store search page; do not attempt to
+      // pass or work around a challenge. This keeps normal search usable when
+      // only the JSON endpoint is unavailable.
+      if (preferences.catalogUrl) throw error;
+      const htmlUrl = new URL("https://store.steampowered.com/search/");
+      for (const [key, value] of Object.entries(query)) {
+        if (key !== "json" && key !== "infinite") htmlUrl.searchParams.set(key, value);
+      }
+      const htmlResponse = await requestHttps(htmlUrl.href, { Accept: "text/html" }, AbortSignal.timeout(30000));
+      if (htmlResponse.statusCode !== 200) {
+        htmlResponse.resume();
+        throw Error("Steam store search is temporarily unavailable (HTTP " + htmlResponse.statusCode + "). Try again later.");
+      }
+      let html = "";
+      for await (const chunk of htmlResponse) {
+        html += chunk.toString();
+        if (html.length > 8 * 1024 * 1024) {
+          htmlResponse.destroy();
+          throw Error("Steam store search response is too large.");
+        }
+      }
+      const parsed = rankedRows(html);
+      ids = parsed.ids;
+      const totalMatch = html.match(/([\d,]+)\s+results?\s+match your search/i);
+      response = { total_count: totalMatch ? Number(totalMatch[1].replace(/,/g, "")) : undefined };
+      source = "Steam public store search (page fallback)";
+    }
     if (!Array.isArray(ids))
       throw Error("Catalog provider returned no appIds.");
     const unique = [
@@ -289,12 +350,10 @@ export class CatalogService {
         ? response.total_count
         : undefined,
       page,
-      hasMore: Number.isFinite(response.total_count)
+      hasMore: related(games) && (Number.isFinite(response.total_count)
         ? (page + 1) * 24 < response.total_count
-        : unique.length >= 24,
-      source: preferences.catalogUrl
-        ? "Configured catalog index"
-        : kind==='coming' ? 'Steam · most wishlisted (SteamDB blocked)' : "Steam public store search",
+        : unique.length >= 24),
+      source: source,
     };
   }
   async refreshRankings(force=false) {

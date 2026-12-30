@@ -9,9 +9,11 @@ import {AnnouncementRead} from './announcement-read';
 import {downloadedInstallDirectory,uninstallDownloaded} from './download-uninstall';
 import {detectedExecutables,installationRecords,executableStamp} from './detect-install';
 import {communityKey,communityTitle} from '../src/community-title';
+import {matchesSearch} from '../src/library-search';
+import {communityCatalog} from './community-catalog';
 import {renameWithRetry} from './atomic-rename';
 import {guardAgainstLateData} from './crash-guard';
-import {backupBeforeUpgrade,purgeLegacyLibrary} from './legacy-cleanup';
+import {backupBeforeUpgrade,purgeLegacyLibrary,restoreLegacyDownloads} from './legacy-cleanup';
 import { packageMatches } from "../src/package-matching";
 import {
   app,
@@ -40,9 +42,13 @@ import { hearthZoom, imageExtensions, listFolder, NewsReader, readAttachment, ru
 import type { HearthPrompt } from "../src/hearth-types";
 import { DayLog, SocialClient, currentLobby, describeMessage, joinLink, playedGames } from "./social";
 import { StoreItems, realName } from "./store-items";
+import { SalePicker } from "./sale-picks";
+import { Storefront } from "./storefront";
+import { events, isLive } from "../src/event-data";
+import { awardGames } from "../src/event-data/tga2026";
 import { InviteWindow } from "./invite-window";
 import { inviteKeys, type CurrentGame, type SocialEvent, type SocialSettings } from "../src/social-types";
-import { AchievementTracker } from "./achievements";
+import { AchievementTracker, achievementGames } from "./achievements";
 import { AchievementOverlay, popupCard } from "./achievement-overlay";
 import { difficulty, popupPositions, type AchievementEvent, type AchievementSettings } from "../src/achievement-types";
 import { launchResult, STARTUP_GRACE_MS } from './launch-result';
@@ -54,8 +60,10 @@ import { StateStore } from "./state";
 import { CatalogService, appId, UnavailableGameError } from "./catalog";
 import { ownedGames } from "./ownership";
 import { httpsUrl } from "./http";
-import { loadSource, sourceKey, importSourceJson, refreshSource } from "./sources";
+import { loadSource, sourceKey, importSourceJson, refreshSource, bundledSources, upgradeBundledSources, BUNDLED_CATALOG_VERSION } from "./sources";
 import { DownloadManager } from "./downloads";
+import { HostDownloads } from "./host-downloads";
+import { torrentDirectory } from "./torrents";
 import { extractZip, nativePackage, uninstallManaged } from "./installations";
 import { launchPlan, checkTarget, windowsExecutable } from "./platform";
 import { nativeMacTarget } from "./mac";
@@ -77,7 +85,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 if (process.env.EMBER_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.EMBER_DATA_DIR));
-let win: BrowserWindow, downloads: DownloadManager;
+let win: BrowserWindow, downloads: DownloadManager, hostDownloads: HostDownloads;
 let quitting = false;
 guardAgainstLateData((title, detail) => dialog.showErrorBox(title, detail));
 let closeOverlay = () => {};
@@ -101,7 +109,15 @@ else
       await backupBeforeUpgrade([library.file, state.file]);
       await library.load();
       await state.load();
-      if(state.migrated)await state.save();
+      let restoredSources = await restoreLegacyDownloads(state.data, state.file + ".before-2.0");
+      if (!process.env.EMBER_DATA_DIR) {
+        const supplied = await bundledSources(path.join(__dirname, "catalogs"));
+        const upgraded = upgradeBundledSources(state.data.sources, supplied, state.data.defaultSourcesVersion || 0);
+        restoredSources ||= JSON.stringify(upgraded) !== JSON.stringify(state.data.sources) || state.data.defaultSourcesVersion !== BUNDLED_CATALOG_VERSION;
+        state.data.sources = upgraded;
+        state.data.defaultSourcesVersion = BUNDLED_CATALOG_VERSION;
+      }
+      if (state.migrated || restoredSources) await state.save();
       const accounts = new AccountClient(root,{available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(value)});
       await accounts.load();
       const announcementRead=new AnnouncementRead(path.join(root,'announcement-read.json'));
@@ -136,6 +152,7 @@ else
         changed,
       );
       await downloads.initialize();
+      hostDownloads = new HostDownloads(state, changed);
       const notified=new Map(state.data.downloads.map(j=>[j.id,j.status]));
       observeChanges=()=>{for(const job of state.data.downloads){const old=notified.get(job.id);notified.set(job.id,job.status);if(old&&old!==job.status&&accounts.user&&Notification.isSupported()&&((job.status==='completed'&&state.data.preferences.notifyDownloads)||(job.status==='failed'&&state.data.preferences.notifyErrors))){try{new Notification({title:'Ember',body:job.status==='completed'?'A download has finished. Open Downloads to install it.':'A download needs attention. Open Downloads for details.'}).show()}catch{}}}};
 
@@ -145,10 +162,10 @@ else
         prepare:async()=>{
           if(running.size||installing)throw Error('Close running games and finish game installation before updating Ember.');
           updating=true;
-          await downloads.pauseForUpdate();await state.save();
+          await downloads.pauseForUpdate();await hostDownloads.pauseForUpdate();await state.save();
         },
         finish:async()=>{
-          await library.mutate(()=>{});await state.save();
+          await hostDownloads.shutdown();await library.mutate(()=>{});await state.save();
           quitting=true;
         },
         recover:()=>{updating=false;quitting=false;},
@@ -551,11 +568,13 @@ else
         overlay.show(events.map((event) => popupCard(event, event.kind === "everflame" ? heroArt(event.appId) : undefined)));
       const store = new StoreItems(path.join(root, "store-items.json"), steamJson);
       await store.load();
+      const sale = new SalePicker(path.join(root, "sale-picks.json"), steamJson);
+      const storefront = new Storefront(path.join(root, "storefront.json"), steamJson, () => state.data.preferences.region);
       const achievements = new AchievementTracker(root, {
         nameOf: (id) => store.name(id),
         roots: steamFolders,
         account: steamAccount,
-        games: () => library.data.games.flatMap((g) => (g.store === "steam" && g.steamId ? [{ appId: g.steamId, name: g.name }] : [])),
+        games: () => achievementGames(library.data.games),
         credentials: steamCredentials,
         get: steamJson,
         changed,
@@ -1135,16 +1154,76 @@ else
               }
             });
             return;
-          case "catalog":
-            return catalog.search(p.kind, p.term, p.page);
+          case "catalog": {
+            const page = Number.isInteger(p.page) && p.page >= 0 && p.page <= 10000 ? p.page : 0;
+            const community = p.kind === "all"
+              ? communityCatalog(state.data.sources).filter((game) => matchesSearch(String(p.term || ""), game.title))
+              : [];
+            let result;
+            try {
+              result = await catalog.search(p.kind, p.term, page);
+            } catch (error) {
+              if (p.kind !== "all" || !community.length) throw error;
+              result = { games: [], total: 0, page, hasMore: false, source: "Ember download catalogs · Steam store unavailable" };
+            }
+            if (p.kind !== "all") return result;
+            const start = page * 24;
+            const steamKeys = new Set(result.games.map((game) => communityKey(game.title)));
+            const sourceGames = community.slice(start, start + 24).filter((game) => !steamKeys.has(communityKey(game.title)));
+            return {
+              ...result,
+              games: [...result.games, ...sourceGames],
+              hasMore: result.hasMore || start + 24 < community.length,
+              source: result.games.length ? result.source + " · Ember download catalogs" : result.source,
+            };
+          }
           case "detail":
+            if (typeof p.id === "string" && p.id.startsWith("feed-")) {
+              const meta = communityCatalog(state.data.sources).find((game) => game.appId === p.id);
+              if (!meta) throw Error("This community catalog entry is no longer available. Refresh All Games.");
+              const saved = state.data.catalog[p.id];
+              const detail = { ...saved, ...meta, updated: saved?.updated || meta.updated };
+              state.data.catalog[p.id] = detail;
+              await state.save();
+              return detail;
+            }
             if(String(p.id).startsWith('chart-'))return catalog.chartDetail(p.id,true);
             return gameDetail(appId(p.id));
           case "achievements":
             return achievements.detail(appId(p.id), p.force === true);
+          case "salePicks": {
+            const event = events.find((e) => e.id === p.id && e.page === "sale");
+            if (!event || !isLive(event, Date.now())) throw Error("This event has ended.");
+            const { region, minimumPositive } = state.data.preferences;
+            return sale.picks(event, { games: library.data.games, owned: state.data.ownership.ids, region, minimumPositive, mac: process.platform === "darwin" });
+          }
+          case "storefront":
+            if (p.view === "front") return storefront.front();
+            if (p.view === "browse") return storefront.browse(p.list, p.tag, p.page);
+            if (p.view === "items") return storefront.items((Array.isArray(p.ids) ? p.ids : []).map(String));
+            if (p.view === "played") return storefront.played();
+            if (p.view === "similar") return storefront.similar(appId(p.id));
+            throw Error("Invalid store request.");
+          case "steamHint": {
+            // Whoever is signed in to Steam here, so nobody has to look up a 17-digit number.
+            const account = await steamAccount();
+            return { steamId: account && /^\d{1,10}$/.test(account) ? String(BigInt(account) + 76561197960265728n) : undefined };
+          }
+          case "steamKeyPage":
+            if (!process.env.EMBER_DATA_DIR) await shell.openExternal("https://steamcommunity.com/dev/apikey");
+            return;
+          case "eventLink": {
+            // Only the addresses that ship with Ember can be opened.
+            const site = Object.hasOwn(awardGames, String(p.id)) ? awardGames[String(p.id)].site : undefined;
+            if (!site || !/^https:\/\//.test(site)) throw Error("This game has no official site.");
+            if (process.env.EMBER_DATA_DIR) return { link: site };
+            await shell.openExternal(site);
+            return { link: site };
+          }
           case "gameNews": {
             const wanted = new Set((Array.isArray(p.ids) ? p.ids : []).slice(0, 10).map(appId));
-            return news.read(library.data.games.flatMap((g) => (g.steamId && wanted.delete(g.steamId) ? [{ appId: g.steamId, name: g.name }] : [])));
+            const mine = library.data.games.flatMap((g) => (g.steamId && wanted.delete(g.steamId) ? [{ appId: g.steamId, name: g.name }] : []));
+            return news.read([...mine, ...([...wanted] as string[]).map((id) => ({ appId: id, name: state.data.catalog[id]?.title || "Steam" }))]);
           }
           case "hearthFiles": {
             const prompt = prompts.get(String(p.prompt));
@@ -1173,7 +1252,7 @@ else
             if (p.kind !== "everflame" && percent === undefined) throw Error("Unknown pop-up.");
             showAchievements([percent === undefined
               ? { kind: "everflame", appId: id, game: name, total: game?.total || 51, rarest: game?.rarest }
-              : { kind: "achievement", appId: id, game: name, item: { id: "preview", name: difficulty(percent).label + " achievement", description: "", percent } }]);
+              : { kind: "achievement", appId: id, game: name, item: { id: "preview", name: difficulty(percent).label + " achievement", description: "What you did to earn it shows here.", percent } }]);
             return;
           }
           case "rankings": {
@@ -1187,6 +1266,23 @@ else
             await state.save();return state.data.rankings;
           }
           case "saveGame": {
+            if (typeof p.id === "string" && p.id.startsWith("feed-")) {
+              const meta = communityCatalog(state.data.sources).find((game) => game.appId === p.id);
+              if (!meta) throw Error("This community catalog entry is no longer available.");
+              await library.mutate((d) => {
+                const existing = d.games.find((game) => game.catalogId === meta.appId);
+                if (existing) existing.saved = !existing.saved;
+                else d.games.push({
+                  id: "community-" + meta.appId.slice(5), catalogId: meta.appId, name: meta.title,
+                  executable: "", args: [], store: "local", platform: "native", seconds: 0,
+                  description: meta.description, added: new Date().toISOString(), saved: true,
+                  installed: false, owned: false,
+                });
+              });
+              state.data.catalog[meta.appId] = meta;
+              await state.save();
+              return;
+            }
             if(String(p.id).startsWith('chart-')){
               const m=await catalog.chartDetail(p.id);
               if(!m.origin)return action('saveGame',{id:m.steamAppId||m.appId});
@@ -1275,6 +1371,11 @@ else
             return shell.openExternal("steam://install/" + id);
           }
           case "store":
+            if (typeof p.id === "string" && p.id.startsWith("feed-")) {
+              const url = communityCatalog(state.data.sources).find((game) => game.appId === p.id)?.purchaseUrl;
+              if (!url) throw Error("This game has no official store page configured.");
+              return shell.openExternal(httpsUrl(url).href);
+            }
             return shell.openExternal(
               "https://store.steampowered.com/app/" + appId(p.id) + "/",
             );
@@ -1358,6 +1459,11 @@ else
           case "openDownload": {
             const job = state.data.downloads.find(j => j.id === p.id);
             if (!job) throw Error("Download not found.");
+            if (job.package.transport === "host") {
+              if (job.status === "completed" && job.outputPath) return shell.showItemInFolder(job.outputPath);
+              return hostDownloads.open(job);
+            }
+            if (job.package.transport === "torrent") return shell.openPath(torrentDirectory(job));
             return shell.showItemInFolder(downloads.file(job));
           }
           case "source": {
@@ -1412,6 +1518,8 @@ else
             return;
           }
           case "downloadControl": {
+            const hostJob = state.data.downloads.find(j => j.id === p.id && j.package.transport === "host");
+            if (hostJob) return hostDownloads.control(hostJob, p.action);
             if (p.action === "pauseAll") {
               await Promise.all(
                 state.data.downloads
@@ -1423,7 +1531,7 @@ else
                       "verifying",
                     ].includes(j.status),
                   )
-                  .map((j) => downloads.control(j.id, "pause")),
+                  .map((j) => j.package.transport === "host" ? hostDownloads.control(j, "pause") : downloads.control(j.id, "pause")),
               );
               return;
             }
@@ -1431,13 +1539,13 @@ else
               for (const j of state.data.downloads.filter(
                 (j) => j.status === "paused",
               ))
-                await downloads.control(j.id, "resume");
+                await (j.package.transport === "host" ? hostDownloads.control(j, "resume") : downloads.control(j.id, "resume"));
               return;
             }
             if (["cancel", "remove"].includes(p.action)) {
               const job = state.data.downloads.find((j) => j.id === p.id);
               if (
-                job &&
+                job && job.package.transport !== "host" &&
                 job.downloaded > 0 &&
                 job.status !== "completed" &&
                 !(await confirm(
@@ -1549,20 +1657,24 @@ else
         try {
           return await action(type, p);
         } finally {
-          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt'].includes(type)) changed();
+          if (!['displaySettings','diagnostics','snapshot','accountStatus','updates','announcementStatus','launcherUpdateStatus','checkLauncherUpdate','feedbackList','feedbackThread','feedbackImage','achievements','achievementOverview','achievementSettings','achievementTest','gameNews','hearthFiles','hearthImage','social','socialSettings','saveChatFile','currentGame','joinInvite','openInvites','shareGames','steamArt','salePicks','eventLink','storefront','steamHint','steamKeyPage'].includes(type)) changed();
         }
       });
       ipcMain.handle("ember-prompt-reply", (event, id, value) => {
         if (win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame) answerPrompt(String(id), value);
       });
       const hearthState = () => ({ hearth, hearthOnStart: state.data.preferences.hearthOnStart === true, hearthSounds: state.data.preferences.hearthSounds !== false });
-      let fitWindow = () => {};
+      let fitWindow = () => {}, maximizeAfter = false;
       function setHearth(on: boolean) {
         if (hearth === on || !win || win.isDestroyed()) return;
         hearth = on;
         if (!on) cancelPrompts();
         // Automated checks use a normal window so they don't take over the screen.
-        if (!process.env.EMBER_HEARTH_WINDOWED) win.setFullScreen(on);
+        if (!process.env.EMBER_HEARTH_WINDOWED) {
+          // Windows keeps the small size of a maximized window in full screen, so it is restored first.
+          if (on && win.isMaximized()) { maximizeAfter = true; win.unmaximize(); }
+          win.setFullScreen(on);
+        }
         if (on) { win.show(); win.focus(); }
         fitWindow();
         changed();
@@ -1603,7 +1715,7 @@ else
         // The pop-up window must never keep Ember alive after its main window closes.
         win.on('closed',()=>{overlay.close();invites.close();cancelPrompts();});
         fitWindow=fitDisplay;
-        win.on('leave-full-screen',()=>{if(!process.env.EMBER_HEARTH_WINDOWED)setHearth(false);});
+        win.on('leave-full-screen',()=>{if(process.env.EMBER_HEARTH_WINDOWED)return;setHearth(false);if(maximizeAfter){maximizeAfter=false;win.maximize();}});
         // F11 would otherwise only stretch the desktop layout.
         win.webContents.on('before-input-event',(event,input)=>{if(input.type==='keyDown'&&input.key==='F11'&&!input.isAutoRepeat){event.preventDefault();setHearth(!hearth);}});
         win.webContents.on('did-start-loading',cancelPrompts);
@@ -1687,7 +1799,7 @@ app.on("before-quit", (e) => {
     quitting = true;
     closeOverlay();
     void (async()=>{
-      try {await Promise.all([downloads.shutdown(),stopSocial()]);}
+      try {await Promise.all([downloads.shutdown(),hostDownloads?.shutdown(),stopSocial()]);}
       catch(e) {console.error('Download shutdown failed:',e);}
       finally {app.quit();}
     })();

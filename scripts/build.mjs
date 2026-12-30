@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import { build } from "esbuild";
-import { mkdir, copyFile, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, copyFile, cp, rm, writeFile, readFile } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 await build({
   entryPoints: ["desktop/main.ts"],
@@ -8,15 +8,16 @@ await build({
   platform: "node",
   format: "cjs",
   outfile: "dist/main.cjs",
-  external: ["electron", "electron-updater"],
+  external: ["electron", "electron-updater", "webtorrent", "fs-chunk-store"],
   target: "node22",
   sourcemap: true,
   define: { __EMBER_ACCOUNT_URL__: JSON.stringify(process.env.EMBER_ACCOUNT_URL || 'https://ember-accounts.onrender.com') },
 });
 await copyFile("desktop/preload.cjs", "dist/preload.cjs");
 for (const file of ["overlay.html", "overlay.css", "overlay.js", "overlay-preload.cjs", "invite.html", "invite.css", "invite.js", "invite-preload.cjs"]) await copyFile("desktop/overlay/" + file, "dist/" + file);
-// Older builds copied third-party catalogs here; make sure none can be packaged.
+// Keep the user's bundled download catalogs available in every desktop build.
 await rm('dist/catalogs', {recursive:true, force:true});
+await cp('data/catalogs', 'dist/catalogs', {recursive:true});
 
 const packageInfo=JSON.parse(await readFile('package.json','utf8'));
 let sourceCommit=null,sourceDirty=true;

@@ -242,37 +242,3 @@ export function AchievementsPage({ revision, query, onOpenGame }: { revision?: n
 }
 
 const positionLabels: Record<PopupPosition, string> = { bottom: "Bottom center", top: "Top center", "bottom-left": "Bottom left", "bottom-right": "Bottom right", "top-left": "Top left", "top-right": "Top right" };
-export function AchievementPreferences() {
-  const [value, setValue] = useState<SettingsValue>(), [message, setMessage] = useState("");
-  useEffect(() => { void window.ember2.call("achievementSettings").then(setValue).catch((e) => setMessage(String(e))); }, []);
-  const failed = (e: unknown) => setMessage(String(e).replace(/^Error:.*?Error: /, ""));
-  const change = (next: Partial<SettingsValue>) => {
-    if (!value) return;
-    const updated = { ...value, ...next };
-    setValue(updated);
-    setMessage("");
-    void window.ember2.call("achievementSettings", updated).catch((e) => { setValue(value); failed(e); });
-  };
-  const preview = (kind: string) => { setMessage(""); void window.ember2.call("achievementTest", { kind }).catch(failed); };
-  return (
-    <section className="settings-panel">
-      <h2>Achievement pop-ups</h2>
-      <p>Shown over your game when you unlock something while Ember is open or in the tray. Games need to run windowed or borderless; exclusive fullscreen covers every overlay of this kind.</p>
-      <label className="check"><input type="checkbox" disabled={!value} checked={value?.popups ?? true} onChange={(e) => change({ popups: e.target.checked })} /> Show achievement pop-ups</label>
-      <label className="check"><input type="checkbox" disabled={!value} checked={value?.sound ?? true} onChange={(e) => change({ sound: e.target.checked })} /> Play a sound (each difficulty has its own)</label>
-      <label className="popup-position">Position
-        <select disabled={!value} value={value?.position ?? "bottom"} onChange={(e) => change({ position: e.target.value as PopupPosition })}>
-          {popupPositions.map((key) => <option key={key} value={key}>{positionLabels[key]}</option>)}
-        </select>
-      </label>
-      <div className="actions">
-        <span className="muted">Preview</span>
-        {(["easy", "medium", "hard", "veryhard", "brutal"] as const).map((kind) => (
-          <button key={kind} onClick={() => preview(kind)}><span className={"tier tier-" + kind}>{({ easy: "Easy", medium: "Medium", hard: "Hard", veryhard: "Very hard", brutal: "Brutal" })[kind]}</span></button>
-        ))}
-        <button onClick={() => preview("everflame")}><Icon name="flame" size={16} />Everflame</button>
-      </div>
-      {message && <p role="alert">{message}</p>}
-    </section>
-  );
-}

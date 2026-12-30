@@ -24,15 +24,18 @@
   "type": "commonjs",
   "dependencies": {
     "electron-updater": "^6.8.11",
+    "fs-chunk-store": "^5.0.1",
     "hls.js": "^1.7.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "webtorrent": "^3.0.21",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/webtorrent": "^3.0.0",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
     "@vitejs/plugin-react": "^6.1.2",
