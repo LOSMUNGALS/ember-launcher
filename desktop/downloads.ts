@@ -185,6 +185,8 @@ export class DownloadManager {
         const segmented = !!job.segments || (job.total - offset >= SEGMENTED_FROM && (response.statusCode === 206 ||
           (/\bbytes\b/i.test(String(response.headers["accept-ranges"])) && Number(response.headers["content-length"]) === job.total)));
         file = await open(this.file(job, true), segmented ? (offset ? "r+" : "w+") : offset ? "a" : "w", 0o600);
+        // Paused while the file was being opened: the pause has to win.
+        if (signal.aborted) throw Error("Interrupted");
         job.status = "downloading";
         job.lastProgress=new Date().toISOString();
         const idleMs=this.options.idleTimeoutMs??90000;

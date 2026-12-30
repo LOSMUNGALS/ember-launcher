@@ -1,5 +1,6 @@
 import { nextBox, padFamily, Repeater, type Box, type Direction, type PadFamily } from "./spatial";
 import { cue } from "./hearth-sounds";
+import { inUse, PadReader } from "./gamepad";
 
 // Drives the whole interface from a gamepad (or arrow keys) by moving DOM focus.
 // Because it works on whatever is on screen, every page and dialog Ember has is
@@ -36,8 +37,8 @@ const MAIN = ".play-button,.game-collection .card-open,.achievement-games button
 const chrome = (element: Element) => Boolean(element.closest("[data-nav-last]"));
 
 export function startController(host: ControllerHost) {
-  const repeat = new Repeater(), memory = new Map<string, { id?: string; element: HTMLElement }>();
-  let box: Box | undefined, key = "", moved = false, restored = false, patience = 0, scrolled = false, waitForRelease = true, padIndex: number | undefined, family: PadFamily = "keyboard", stopped = false, checked = 0, layer: HTMLElement | undefined;
+  const repeat = new Repeater(), reader = new PadReader(), memory = new Map<string, { id?: string; element: HTMLElement }>();
+  let box: Box | undefined, key = "", moved = false, restored = false, patience = 0, scrolled = false, waitForRelease = true, padId: string | undefined, family: PadFamily = "keyboard", stopped = false, checked = 0, focusedAt = 0, layer: HTMLElement | undefined, topItem: HTMLElement | undefined;
 
   const pageKey = (root: HTMLElement) => root.id === "root"
     ? [...document.querySelectorAll<HTMLElement>("[data-page]")].at(-1)?.dataset.page || "start"
@@ -50,6 +51,7 @@ export function startController(host: ControllerHost) {
     element.focus({ preventScroll: true });
     const behavior = instant || reduced() ? "instant" : "smooth", row = element.closest<HTMLElement>("[data-nav-top]");
     if (row) {
+      topItem = element;
       // The first row belongs with the artwork above it, so the page stays at the top.
       const item = element.getBoundingClientRect(), view = row.getBoundingClientRect();
       row.scrollBy({ left: (item.left + item.right - view.left - view.right) / 2, behavior });
@@ -59,6 +61,7 @@ export function startController(host: ControllerHost) {
       element.scrollIntoView({ block: tall ? "nearest" : "center", inline: "center", behavior });
     }
     scrolled = false;
+    focusedAt = performance.now();
   }
   const scroller = (root: HTMLElement) => {
     let node: HTMLElement | null = active(root) || root;
@@ -113,6 +116,17 @@ export function startController(host: ControllerHost) {
       next = pick(seen) || content[0];
     }
     if (!next && !inside && direction === "up") next = pick(list.filter(chrome)) || (list.some(chrome) ? list.filter(chrome)[0] : undefined)!;
+    // A strip of tabs is a stop of its own, however far to the side it is, and is entered at the open tab.
+    if (next && (direction === "up" || direction === "down")) {
+      const target = next.getBoundingClientRect(), strip = [...root.querySelectorAll<HTMLElement>("[data-nav-tabs]")].find((element) => {
+        if (!element.checkVisibility() || element.contains(current)) return false;
+        const r = element.getBoundingClientRect();
+        return element.contains(next) || (direction === "down" ? r.top >= from.bottom - 4 && r.bottom <= target.top + 4 : r.bottom <= from.top + 4 && r.top >= target.bottom - 4);
+      });
+      next = strip?.querySelector<HTMLElement>('[aria-selected="true"]') || next;
+    }
+    // Coming back up to the first row returns to the game that was left.
+    if (direction === "up" && next?.closest("[data-nav-top]") && !current.closest("[data-nav-top]") && topItem?.isConnected && list.includes(topItem)) next = topItem;
     if (next) { focus(next); if (!quiet) cue("move"); return true; }
     if (direction === "up" || direction === "down") {
       const area = scroller(root), before = area?.scrollTop;
@@ -151,6 +165,7 @@ export function startController(host: ControllerHost) {
   }
   function tab(step: number) {
     const root = scope(), strip = [...root.querySelectorAll<HTMLElement>("[data-nav-tabs]")].find((element) => element.checkVisibility());
+    moved = true;
     if (strip) {
       const tabs = [...strip.querySelectorAll<HTMLElement>("button")], index = tabs.findIndex((element) => element.getAttribute("aria-selected") === "true");
       const next = tabs[(index + step + tabs.length) % tabs.length];
@@ -222,6 +237,8 @@ export function startController(host: ControllerHost) {
       const play = !moved && !restored && root.id === "root" && !current.matches(MAIN) ? targets(root).find((element) => element.matches(MAIN)) || (chrome(current) ? targets(root).find((element) => !chrome(element)) : undefined) : undefined;
       if (play) focus(play, true);
       remember(current);
+      // Whatever is selected has to be on screen, unless the player scrolled away from it.
+      if (!scrolled && root.id === "root" && !chrome(current) && performance.now() - focusedAt > 700 && (box.top >= innerHeight - 50 || box.bottom <= 50)) focus(current, true);
     }
   }
   function useFamily(next: PadFamily) { if (family !== next) { family = next; host.family(next); } }
@@ -232,11 +249,10 @@ export function startController(host: ControllerHost) {
     // Never react to input meant for a game running on top.
     if (!document.hasFocus()) { waitForRelease = true; repeat.clear(); return; }
     if (now - checked > 90) { checked = now; watch(); }
-    const pads = navigator.getGamepads(), pad = [...pads].find((item) => item?.connected && (item.buttons.some((button) => button.pressed) || item.axes.some((axis) => Math.abs(axis) > 0.6))) || (padIndex !== undefined ? pads[padIndex] : undefined);
+    const pads = reader.all(), pad = pads.find(inUse) || pads.find((item) => item.id === padId);
     if (!pad) return;
-    padIndex = pad.index;
-    const down = (index: number) => Boolean(pad.buttons[index]?.pressed || (pad.buttons[index]?.value ?? 0) > 0.6), [x = 0, y = 0, , scroll = 0] = pad.axes;
-    const any = pad.buttons.some((button) => button.pressed);
+    padId = pad.id;
+    const { any, x, y, scroll, pressed: down } = pad;
     if (waitForRelease) { if (!any) waitForRelease = false; return; }
     if (document.querySelector(".hearth-boot")) { if (any) { dispatchEvent(new CustomEvent("hearth-skip")); waitForRelease = true; } return; }
     if (any || Math.abs(x) > 0.6 || Math.abs(y) > 0.6) { useFamily(padFamily(pad.id)); document.documentElement.dataset.pointer = "off"; }
@@ -284,17 +300,23 @@ export function startController(host: ControllerHost) {
   // After a search or a menu choice, start at the top instead of the old position.
   const restart = (event: Event) => { memory.delete((event as CustomEvent).detail || pageKey(scope())); key = ""; };
   const pointer = () => { document.documentElement.dataset.pointer = "on"; };
+  // A click or the wheel is a choice too: focus must not jump back to the first game.
+  const pressed = () => { moved = true; }, wheel = () => { moved = true; scrolled = true; };
   addEventListener("keydown", keydown, true);
   addEventListener("pointermove", pointer);
+  addEventListener("pointerdown", pressed, true);
+  addEventListener("wheel", wheel, { capture: true, passive: true });
   addEventListener("hearth-restart", restart);
   addEventListener("focusin", hint);
-  const connected = [...navigator.getGamepads()].find((pad) => pad?.connected);
-  if (connected) { padIndex = connected.index; useFamily(padFamily(connected.id)); }
+  const connected = reader.all()[0];
+  if (connected) { padId = connected.id; useFamily(padFamily(connected.id)); }
   requestAnimationFrame(frame);
   return () => {
     stopped = true;
     removeEventListener("keydown", keydown, true);
     removeEventListener("pointermove", pointer);
+    removeEventListener("pointerdown", pressed, true);
+    removeEventListener("wheel", wheel, true);
     removeEventListener("hearth-restart", restart);
     removeEventListener("focusin", hint);
     delete document.documentElement.dataset.pointer;
@@ -303,10 +325,10 @@ export function startController(host: ControllerHost) {
 /** Lets a controller's Menu button open Hearth mode from the normal window. */
 export function watchForMenuButton(open: () => void) {
   let armed = false;
+  const reader = new PadReader();
   const timer = setInterval(() => {
     if (!document.hasFocus()) { armed = false; return; }
-    const pads = [...navigator.getGamepads()].filter((pad) => pad?.connected);
-    const held = pads.some((pad) => pad!.buttons[9]?.pressed || pad!.buttons[16]?.pressed);
+    const held = reader.all().some((pad) => pad.pressed(9) || pad.pressed(16));
     if (held && armed) { armed = false; open(); } else if (!held) armed = true;
   }, 120);
   return () => clearInterval(timer);

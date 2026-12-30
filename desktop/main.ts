@@ -1592,13 +1592,17 @@ else
         if (win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame) answerPrompt(String(id), value);
       });
       const hearthState = () => ({ hearth, hearthOnStart: state.data.preferences.hearthOnStart === true, hearthSounds: state.data.preferences.hearthSounds !== false });
-      let fitWindow = () => {};
+      let fitWindow = () => {}, maximizeAfter = false;
       function setHearth(on: boolean) {
         if (hearth === on || !win || win.isDestroyed()) return;
         hearth = on;
         if (!on) cancelPrompts();
         // Automated checks use a normal window so they don't take over the screen.
-        if (!process.env.EMBER_HEARTH_WINDOWED) win.setFullScreen(on);
+        if (!process.env.EMBER_HEARTH_WINDOWED) {
+          // Windows keeps the small size of a maximized window in full screen, so it is restored first.
+          if (on && win.isMaximized()) { maximizeAfter = true; win.unmaximize(); }
+          win.setFullScreen(on);
+        }
         if (on) { win.show(); win.focus(); }
         fitWindow();
         changed();
@@ -1639,7 +1643,7 @@ else
         // The pop-up window must never keep Ember alive after its main window closes.
         win.on('closed',()=>{overlay.close();invites.close();cancelPrompts();});
         fitWindow=fitDisplay;
-        win.on('leave-full-screen',()=>{if(!process.env.EMBER_HEARTH_WINDOWED)setHearth(false);});
+        win.on('leave-full-screen',()=>{if(process.env.EMBER_HEARTH_WINDOWED)return;setHearth(false);if(maximizeAfter){maximizeAfter=false;win.maximize();}});
         // F11 would otherwise only stretch the desktop layout.
         win.webContents.on('before-input-event',(event,input)=>{if(input.type==='keyDown'&&input.key==='F11'&&!input.isAutoRepeat){event.preventDefault();setHearth(!hearth);}});
         win.webContents.on('did-start-loading',cancelPrompts);

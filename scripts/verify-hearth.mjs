@@ -1,5 +1,5 @@
 // Plays through Hearth mode with a simulated controller. Parts are independent and
-// can run at the same time: home, inputs, pages, screen (default: all).
+// can run at the same time: home, inputs, pages, bluetooth, screen (default: all).
 // Uses throwaway data; only "screen" briefly goes full screen.
 import {electron} from './authenticated-electron.mjs';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
@@ -41,6 +41,12 @@ try{
  if(wants('home')){
   assert.equal(await page.locator('.v2-sidebar').count(),0);
   assert.match(await page.locator('.hearth-hints').innerText(),/Menu[\s\S]*Play[\s\S]*Select/);await page.waitForTimeout(700);await shot('home');
+  // Changing tabs or clicking before any other move must not throw the player back to the first game.
+  const open=()=>page.locator('.hearth-tabs [aria-selected=true]').innerText(),view=()=>page.evaluate(()=>{const r=document.activeElement.getBoundingClientRect();return r.top>=50&&r.bottom<=innerHeight-30;});
+  await press('rb');await page.waitForTimeout(400);assert.equal(await open(),'Achievements');assert.equal(await focused(),'Achievements');await press('lb');await page.waitForTimeout(400);assert.equal(await focused(),"What's new");
+  await press('up');await focus(/fixture|played/);await page.evaluate(()=>document.querySelector('[data-nav-top] .card-open').focus());await press('down');await focus(/What's new/,'tabs below the first game');
+  for(let i=0;i<2;i++){const was=await focused();await press('down');await page.waitForTimeout(900);assert.notEqual(await focused(),was);assert.ok(await view(),'Selected but off screen: '+await focused());}
+  await page.evaluate(()=>dispatchEvent(new CustomEvent('hearth-restart')));await focus(/Local fixture/);await page.locator('.hearth-tabs button').nth(2).click();await page.waitForTimeout(500);assert.equal(await focused(),'For you');await press('lb','lb');await page.evaluate(()=>dispatchEvent(new CustomEvent('hearth-restart')));await focus(/Local fixture/);await page.waitForTimeout(400);
   await press('right');await focus(/Portal 2/);assert.equal(await page.evaluate(()=>document.querySelector('.v2-main').scrollTop),0,'The artwork stays in view along the first row');await until(async()=>/Portal 2/.test(await page.locator('.hearth-stage').innerHTML()),'stage follows focus');await shot('home-focused');
   await press('down');await focus(/What's new|Achievements|For you/);await press('rb');await until(async()=>await page.locator('.hearth-tabs [aria-selected=true]').innerText()==='Achievements','RB switches tab');await press('rb');await shot('home-tabs');await press('down');assert.ok(!/For you/.test(await focused()));
   // Details, then back to exactly the same place.
@@ -95,10 +101,31 @@ try{
   await press('b');await page.locator('.hearth-home').waitFor();
   console.log('PASS: every page opens from the menu with focus placed: '+seen.join(', ')+'.');
  }
+ if(wants('bluetooth')){
+  // A pad the browser doesn't know, with the values a GameSir G7 Pro really sends over Bluetooth, next to a microphone that claims to be a pad.
+  await page.evaluate(()=>{Object.assign(pad,{id:'GameSir-G7 Pro (Vendor: 3537 Product: 1022)',index:1,mapping:'',axes:[.004,.004,.004,-1,-1,.004,0,0,0,3.286],buttons:Array.from({length:16},()=>({pressed:false,value:0}))});const mic={id:'DGM20 USB Microphone (Vendor: 352f Product: 0105)',index:0,connected:true,mapping:'',axes:[],buttons:Array.from({length:7},()=>({pressed:false,value:0}))};navigator.getGamepads=()=>[mic,pad,null,null];});
+  const top=()=>page.evaluate(()=>Math.round(document.querySelector('.v2-main').scrollTop)),wait=ms=>page.waitForTimeout(ms);
+  const tap=async(kind,at,value=1)=>{await page.evaluate(async([kind,at,value])=>{const wait=ms=>new Promise(r=>setTimeout(r,ms)),old=kind==='axis'?pad.axes[at]:0;if(kind==='axis')pad.axes[at]=value;else pad.buttons[at]={pressed:true,value:1};await wait(60);if(kind==='axis')pad.axes[at]=old;else pad.buttons[at]={pressed:false,value:0};},[kind,at,value]);await wait(750);};
+  await wait(500);await tap('axis',9,.143);await focus(/What's new/,'D-pad down reaches the tabs');assert.ok(await top()>100,'The page follows the selection');
+  await tap('axis',9,.143);const events=await top();assert.ok(events>300,'D-pad scrolls on to the next row');await wait(700);assert.equal(await top(),events,'Nothing pushes the page back up');
+  await tap('axis',9,-1);await tap('axis',9,-1);await focus(/played/);assert.equal(await top(),0);await tap('axis',9,-.429);await focus(/Portal 2/,'D-pad right');
+  await tap('axis',1,.97);await focus(/What's new/,'left stick down');await tap('axis',1,.97);assert.ok(await top()>300,'left stick scrolls down');
+  await page.evaluate(async()=>{pad.axes[5]=-1;await new Promise(r=>setTimeout(r,900));pad.axes[5]=.004;});assert.equal(await top(),0,'right stick up');await page.evaluate(async()=>{pad.axes[5]=1;await new Promise(r=>setTimeout(r,900));pad.axes[5]=.004;});assert.ok(await top()>400,'right stick down');
+  await page.evaluate(async()=>{pad.axes[4]=1;await new Promise(r=>setTimeout(r,300));pad.axes[4]=-1;});await shot('bluetooth');
+  await tap('button',7);assert.equal(await page.locator('.hearth-tabs [aria-selected=true]').innerText(),'Achievements','RB');await tap('button',6);assert.equal(await page.locator('.hearth-tabs [aria-selected=true]').innerText(),"What's new",'LB');
+  await tap('button',4);await dialog('On-screen keyboard').waitFor();await tap('button',1);await dialog('On-screen keyboard').waitFor({state:'detached'});await tap('button',11);await dialog('Menu').waitFor();await tap('button',1);await dialog('Menu').waitFor({state:'detached'});
+  await page.locator('[data-nav-top] .card-open').first().focus();await wait(300);await tap('button',10);await page.locator('.game-context-menu').waitFor();await tap('button',1);await page.locator('.game-context-menu').waitFor({state:'detached'});
+  await tap('button',3);await page.locator('.hearth-starting').waitFor();
+  console.log('PASS: a Bluetooth pad with its own numbering moves, scrolls and uses every button; a microphone is not a controller.');
+ }
  if(parts.includes('screen')){
   const state=()=>app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];return {full:w.isFullScreen(),zoom:w.webContents.getZoomFactor(),size:w.getContentSize()};});
   await until(async()=>(await state()).full,'full screen');await page.waitForTimeout(600);const s=await state();assert.ok(Math.abs(s.zoom-Math.min(s.size[0]/1280,s.size[1]/720))<.02,JSON.stringify(s));await page.screenshot({path:path.join(out,'screen.png')});
   await page.evaluate(()=>window.ember2.call('hearthMode',{on:false,onStart:true}));await until(async()=>!(await state()).full,'leaves full screen');await page.locator('.v2-sidebar').waitFor();
+  // A maximized window has to fill the display too, and come back maximized.
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].maximize());await page.waitForTimeout(500);await page.evaluate(()=>window.ember2.call('hearthMode',{on:true}));await until(async()=>(await state()).full,'full screen from maximized');await page.waitForTimeout(700);
+  assert.ok(await app.evaluate(({BrowserWindow,screen})=>{const c=BrowserWindow.getAllWindows()[0].getContentBounds(),d=screen.getDisplayMatching(c).bounds;return c.width===d.width&&c.height===d.height;}),'Hearth mode fills the display from a maximized window');
+  await page.evaluate(()=>window.ember2.call('hearthMode',{on:false}));await until(async()=>!(await state()).full,'leaves full screen');await until(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMaximized()),'maximized again');
   assert.deepEqual(await page.evaluate(()=>window.ember2.call('hearthPower',{action:'shutdown'})),{simulated:'shutdown'});
   console.log('PASS: real full screen fills the display at '+s.size.join('×')+' ('+s.zoom.toFixed(2)+'×) and returns to the desktop window.');
  }
